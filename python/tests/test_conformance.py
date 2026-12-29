@@ -15,10 +15,10 @@ import sdpp
 from sdpp import core, doh, embed, keys
 from support import KEY87, flip, no_https, pq_fixture
 
-VECTORS = pq_fixture("sdpp-test-vectors-01.json") or {}
+VECTORS = pq_fixture("sdpp-test-vectors-02.json") or {}
 KEY_FILES = pq_fixture("sdpp-keyfile-vectors-00.json")
 NEGATIVE = pq_fixture("sdpp-negative-vectors-00.json") or {}
-ASSURANCE = pq_fixture("sdpp-dns-assurance-cases-01.json") or {}
+ASSURANCE = pq_fixture("sdpp-dns-assurance-cases-02.json") or {}
 TIMESTAMP = pq_fixture("sdpp-timestamp-example-00.json") or {}
 EMBEDDED = pq_fixture("sdpp-embedded-vectors-00.json") or {}
 REFERENCE = next((v for v in VECTORS.get("vectors", []) if v["id"] == "mldsa87-detached"), None)
@@ -73,7 +73,7 @@ def statuses(report: sdpp.Report) -> list[str]:
     return [r.status for r in report.records]
 
 
-# --- 1. sdpp-test-vectors-01.json -----------------------------------------------------------------------------
+# --- 1. sdpp-test-vectors-02.json -----------------------------------------------------------------------------
 
 @cases(VECTORS.get("vectors", []), "vector")
 def test_reference_vector(vector):
@@ -91,12 +91,10 @@ def test_reference_vector(vector):
     ph = vector["key_fingerprint_base64"]
     assert sdpp.https_key_url(domain, selector, ph) == vector["https_url"]
     assert sdpp.https_key_file(public, domain, selector) == vector["https_body"]
-    assert sdpp.public_key_url(domain, selector, ph) == vector["pub_url"]
-    assert sdpp.public_key_file(public, domain, selector) == vector["pub_body"]
-    for kind in ("https", "pub"):
-        filename = vector[kind + "_url"].rsplit("/", 1)[1]
-        item = sdpp.validate_key_file(vector[kind + "_body"], domain, selector, algorithm, ph, filename)
-        assert item.url == vector[kind + "_url"]
+    filename = vector["https_url"].rsplit("/", 1)[1]
+    item = sdpp.validate_key_file(vector["https_body"], domain, selector, algorithm, ph, filename,
+                                  dns_txt=vector["dns_txt"])
+    assert item.url == vector["https_url"] and item.public_key == public
 
     content = bytes.fromhex(vector["content_hex"])
     assert b64(hashlib.sha512(content).digest()) == vector["content_hash_base64"]
@@ -179,7 +177,7 @@ def test_negative_vector(case):
         assert case["expect_reason_contains"] in report.records[0].reason
 
 
-# --- 3. sdpp-dns-assurance-cases-01.json ----------------------------------------------------------------------
+# --- 3. sdpp-dns-assurance-cases-02.json ----------------------------------------------------------------------
 
 @cases(ASSURANCE["wire_cases"])
 def test_dns_wire(case):

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net"
 	"net/http"
 	"net/netip"
@@ -40,15 +41,12 @@ const edeSynthesized = 29
 func noRedirect(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 
 func responseBytes(res *http.Response, mediaType string, limit int, deadline time.Time) ([]byte, error) {
-	ct := res.Header.Get("Content-Type")
-	if i := strings.IndexByte(ct, ';'); i >= 0 {
-		ct = ct[:i]
-	}
+	ct, _, parseErr := mime.ParseMediaType(res.Header.Get("Content-Type"))
 	enc := "identity"
 	if v, ok := res.Header["Content-Encoding"]; ok && len(v) > 0 {
 		enc = strings.ToLower(strings.TrimSpace(strings.Join(v, ",")))
 	}
-	if res.StatusCode != 200 || strings.ToLower(strings.TrimSpace(ct)) != mediaType || enc != "identity" {
+	if res.StatusCode != 200 || len(res.Header.Values("Content-Type")) != 1 || parseErr != nil || ct != mediaType || enc != "identity" {
 		return nil, discoveryErr(fmt.Sprintf("Unexpected response (HTTP %d; expected %s)", res.StatusCode, mediaType))
 	}
 	var body bytes.Buffer
@@ -613,12 +611,12 @@ func alternateHost(domain string) string {
 }
 
 // RedirectAllowed reports whether a publisher HTTPS key redirect may be followed: status 301, 302, 307
-// or 308 to https://<alternate>/.well-known/sdpp/<stem>.txt on the default port (absent or :443),
+// or 308 to https://<alternate>/.well-known/sdpp/<stem>.json on the default port (absent or :443),
 // without userinfo, query or fragment, where the alternate is www.<domain>, or <domain> without its
 // leading "www." label when the remainder still has at least two labels. A relative Location is
 // resolved against the request URL first.
 func RedirectAllowed(domain, selector, ph string, status int, location string) bool {
-	path, err := keyPath(domain, selector, ph, ".txt")
+	path, err := keyPath(domain, selector, ph)
 	return err == nil && redirectOK(domain, path, status, location)
 }
 
@@ -665,7 +663,7 @@ func publicHost(host string) error {
 
 // publisherGet performs one GET of https://<host><path> from a public address of host, without
 // following redirects. For a 301, 302, 307 or 308 response it returns the status and Location;
-// otherwise it requires HTTP 200 text/plain of at most MaxHTTPSKeyFile octets and returns the body.
+// otherwise it requires HTTP 200 application/json of at most MaxHTTPSKeyFile octets and returns the body.
 func publisherGet(host, path string, deadline time.Time) (int, string, []byte, error) {
 	return publisherRequest(host, path, deadline, MaxHTTPSKeyFile, 3*time.Second, "Publisher HTTPS key unavailable or invalid")
 }
@@ -736,7 +734,7 @@ func publisherRequest(host, path string, deadline time.Time, limit int, attempt 
 		if err != nil {
 			return 0, "", nil, wrap(err)
 		}
-		req.Header.Set("Accept", "text/plain")
+		req.Header.Set("Accept", "application/json")
 		req.Header.Set("Accept-Encoding", "identity")
 		res, err := client.Do(req)
 		if err != nil {
@@ -749,7 +747,7 @@ func publisherRequest(host, path string, deadline time.Time, limit int, attempt 
 			res.Body.Close()
 			return res.StatusCode, res.Header.Get("Location"), nil, nil
 		}
-		body, err := responseBytes(res, "text/plain", limit, deadline)
+		body, err := responseBytes(res, "application/json", limit, deadline)
 		res.Body.Close()
 		if err != nil {
 			if errors.Is(err, ErrDiscovery) {
@@ -773,10 +771,10 @@ func redirectStatus(status int) bool {
 // Tests replace the single-request primitive to exercise the redirect rules offline.
 var getPublisher = publisherGet
 
-// fetchHTTPSKey GETs https://<domain>/.well-known/sdpp/<stem>.txt, follows at most one redirect
+// fetchHTTPSKey GETs https://<domain>/.well-known/sdpp/<stem>.json, follows at most one redirect
 // allowed by RedirectAllowed, and returns the body.
 func fetchHTTPSKey(domain, selector, ph string) ([]byte, error) {
-	path, err := keyPath(domain, selector, ph, ".txt")
+	path, err := keyPath(domain, selector, ph)
 	if err != nil {
 		return nil, err
 	}

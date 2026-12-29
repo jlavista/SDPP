@@ -38,7 +38,7 @@ pub const MAX_SOURCE: usize = 2_048;
 /// Distinct DNS owner names looked up per file.
 pub const MAX_LOOKUPS: usize = 16;
 /// Octets of a publisher HTTPS key-record response.
-pub const MAX_HTTPS_BODY: usize = 512;
+pub const MAX_HTTPS_BODY: usize = 4096;
 /// The largest `t` value (9999-12-31T23:59:59Z).
 pub const LATEST_TIME: u64 = 253_402_300_799;
 
@@ -1129,7 +1129,7 @@ impl Lookups<'_> {
             return Ok((Status::VerifiedDnssec, "Enclosed key matches the DNSSEC-authenticated key record".into()));
         }
         let ph = b64(&digest);
-        let expected = publication::https_line(&record.domain, &record.selector, &record.algorithm, &ph, key.not_after)?;
+        let expected = publication::https_key_file(&record.public_key, &record.domain, &record.selector, key.not_after)?;
         if !self.options.witness.ids.is_empty() {
             let report = result.public_record.insert(crate::witness::check(record, &ph, &expected, &self.options.witness)?);
             if let Some(at) = report.conflict {
@@ -1152,6 +1152,9 @@ impl Lookups<'_> {
             self.https_lookups += 1;
             let body = confirm(&record.domain, &record.selector, &ph)?;
             let info = publication::check_https(&body, &record.domain, &record.selector, Some(&record.algorithm), &ph)?;
+            if info.public_key.as_deref() != Some(record.public_key.as_slice()) {
+                return Err(Error::Discovery("Publisher HTTPS public key mismatch".into()));
+            }
             if info.not_after != key.not_after {
                 return Err(Error::Discovery("Public key file retirement cutoff mismatch".into()));
             }

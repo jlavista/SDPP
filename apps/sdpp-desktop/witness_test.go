@@ -20,8 +20,8 @@ func TestWitnessPublisherAndEvidence(t *testing.T) {
 	line := keyLine(t, key)
 	z := newZone("insecure")
 	z.publish(t, "example.org", "key1", line)
-	txtPath, _, target, _, website := testPublication(t, key)
-	site := publisher{txtPath: website + "\n"}
+	txtPath, target, website := testPublication(t, key)
+	site := publisher{txtPath: website}
 	fakeCheck(t, z, site)
 	save := []string{"witness", "save", "--domain", "example.org", "--selector", "key1", "--json"}
 	var report witnessResult
@@ -66,10 +66,10 @@ func statusKindForTest(rec sdpp.Result) string { return resultRows(rec)[1][0] }
 func TestWitnessRevocationNeedsOriginalPH(t *testing.T) {
 	key := newKey(t, "mldsa87")
 	ph, _ := sdpp.KeyFingerprint(key.PublicKey())
-	path, _, url, _, _ := testPublication(t, key)
+	path, url, _ := testPublication(t, key)
 	z := newZone("secure")
 	z.publish(t, "example.org", "key1", "v=SDPP1; a=mldsa87; ph=")
-	g := &recordingGet{responses: map[string]*getResponse{"example.org " + path: served("v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=\n")}}
+	g := &recordingGet{responses: map[string]*getResponse{"example.org " + path: served(`{"v":"SDPP1","d":"example.org","s":"key1","a":"mldsa87","ph":""}` + "\n")}}
 	req := witnessRequest{Domain: "example.org", Selector: "key1", Action: "save", IDs: []string{"ia"}, Minimum: 1}
 	if _, err := runWitness(t.Context(), req, z.lookupKey, g.get); err == nil || len(g.requests) != 0 {
 		t.Fatal("guessed tombstone URL")
@@ -106,7 +106,7 @@ func mockWitnessCapture(t *testing.T, target string, body *string) {
 func TestWitnessRevokedStatus(t *testing.T) {
 	key := newKey(t, "mldsa87")
 	ph, _ := sdpp.KeyFingerprint(key.PublicKey())
-	_, _, target, _, active := testPublication(t, key)
+	_, target, active := testPublication(t, key)
 	const dns = "v=SDPP1; a=mldsa87; ph="
 	z := newZone("secure")
 	z.publish(t, "example.org", "key1", dns)
@@ -121,7 +121,7 @@ func TestWitnessRevokedStatus(t *testing.T) {
 			t.Fatal("guessed original URL", code, out)
 		}
 	}
-	capture := strings.Replace(active, ph, "", 1)
+	capture, _ := sdpp.HTTPSRecordFile("example.org", "key1", ph, dns)
 	mockWitnessCapture(t, target, &capture)
 	args = append(args, "--ph", ph)
 	var status witnessResult
@@ -143,7 +143,7 @@ func TestCheckDomainNoWitness(t *testing.T) {
 	key := newKey(t, "mldsa87")
 	line := keyLine(t, key)
 	z.publish(t, "example.org", "key1", line)
-	txtPath, _, _, _, website := testPublication(t, key)
+	txtPath, _, website := testPublication(t, key)
 	fakeCheck(t, z, publisher{txtPath: website})
 	old := witnessGet
 	t.Cleanup(func() { witnessGet = old })
@@ -163,8 +163,8 @@ func TestCheckDomainUnsignedPublication(t *testing.T) {
 	line := keyLine(t, key)
 	z := newZone("insecure")
 	z.publish(t, "example.org", "key1", line)
-	txtPath, pubPath, txtURL, _, website := testPublication(t, key)
-	site := publisher{txtPath: website + "\n"}
+	txtPath, txtURL, website := testPublication(t, key)
+	site := publisher{txtPath: website}
 	fakeCheck(t, z, site)
 	old := witnessGet
 	t.Cleanup(func() { witnessGet = old })
@@ -177,7 +177,7 @@ func TestCheckDomainUnsignedPublication(t *testing.T) {
 			}
 			return []byte(`[["timestamp","original","statuscode","digest"],["` + stamp + `","` + txtURL + `","200","-"]]`), nil
 		case address == "https://web.archive.org/web/"+stamp+"id_/"+txtURL:
-			return []byte(capture + "\n"), nil
+			return []byte(capture), nil
 		default:
 			return nil, errOffline
 		}
@@ -224,13 +224,12 @@ func TestCheckDomainUnsignedPublication(t *testing.T) {
 	if old := check(0, "Ready (DNS + public record)"); old.Recent || strings.Contains(old.Summary, note) {
 		t.Fatalf("unexpected new-key warning: %+v", old)
 	}
-	_, _, _, _, capture = testPublication(t, newKey(t, "mldsa65"))
+	_, _, capture = testPublication(t, newKey(t, "mldsa65"))
 	check(1, "Newest public key record differs")
 	capture = website
-	site[txtPath] = website + "\r\n"
-	check(1, "Serve the labeled key record")
+	site[txtPath] = strings.TrimSuffix(website, "\n") + "\r\n"
+	check(1, "Serve the JSON key record")
 	site[txtPath] = website
-	site[pubPath] = "wrong"
 	check(0, "Ready (DNS + public record)")
 	z.publish(t, "example.org", "key1", "v=SDPP1; a=mldsa87; ph=")
 	check(1, "Revoked")
@@ -241,8 +240,8 @@ func TestWitnessRejectsUnexpectedTarget(t *testing.T) {
 	key := newKey(t, "mldsa87")
 	z := newZone("secure")
 	z.publish(t, "example.org", "key1", keyLine(t, key))
-	txtPath, _, _, _, website := testPublication(t, key)
-	fakeCheck(t, z, publisher{txtPath: website + "\r\n"})
+	txtPath, _, website := testPublication(t, key)
+	fakeCheck(t, z, publisher{txtPath: strings.TrimSuffix(website, "\n") + "\r\n"})
 	for _, args := range [][]string{
 		{"witness", "save", "--domain", "example.org", "--selector", "key1", "--confirm"},
 		{"witness", "save", "--domain", "example.org", "--selector", "key1", "--pointer", "https://invalid.example"},
@@ -256,6 +255,10 @@ func TestWitnessRejectsUnexpectedTarget(t *testing.T) {
 	}
 	for _, response := range []*getResponse{
 		redirect("https://www.example.org"+txtPath, "*"),
+		served(strings.TrimSuffix(website, "\n")),
+		served(strings.Replace(website, "key1", "key2", 1)),
+		served(strings.Replace(website, `}`, `,"na":0}`, 1)),
+		{Status: 200, ContentType: "text/plain", Body: []byte(website)},
 		{Status: 200, ContentType: "text/html", Body: []byte(keyLine(t, key))},
 	} {
 		g := &recordingGet{responses: map[string]*getResponse{"example.org " + txtPath: response}}

@@ -50,7 +50,7 @@ class LiveTest {
         String ph = Core.b64(dns.ph());
         byte[] body = Sdpp.fetchHttpsKey("sdpp.net", "pq1", ph);
         var file = PublishedKey.parse(body, PublishedKey.Source.CONFIRMATION);
-        file.check("sdpp.net", "pq1", dns.algorithm(), ph, Sdpp.keyFileStem(ph) + ".txt");
+        file.check("sdpp.net", "pq1", dns.algorithm(), ph, Sdpp.keyFileStem(ph) + ".json");
         assertEquals(dns.notAfter(), file.notAfter());
     }
 }

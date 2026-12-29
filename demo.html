@@ -45,9 +45,9 @@
             <h3 id="files-ready" tabindex="-1">Your key files</h3>
             <div class="key-pair">
               <div class="key-file byte-plate">
-                <p class="kicker">Public files &middot; share these</p>
-                <p class="downloads"><a id="public-file" download>Key record (.txt)</a><br><a id="pub-file" download>Public key (.pub)</a></p>
-                <p>Both files name the domain and selector. The .txt record shows the SHA-512 fingerprint (ph) of the <span id="key-size">public key</span>. The .pub file and every signature contain the key itself. The filenames use the first 100 bits of the fingerprint.</p>
+                <p class="kicker">Public file &middot; share this</p>
+                <p class="downloads"><a id="public-file" download>Key record (.json)</a></p>
+                <p>This JSON record contains the domain, selector, <span id="key-size">public key</span> and its SHA-512 fingerprint (ph). The filename uses the first 100 bits of the fingerprint. Every signature also contains the public key.</p>
                 <code id="record-value"></code>
               </div>
               <div class="key-file pair-plate">
@@ -82,7 +82,7 @@
             <code id="https-url"></code>
             <details><summary>See the HTTPS line</summary><code id="https-value"></code></details>
             <button type="button" id="install-https" disabled>Install HTTPS line</button>
-            <p class="hint">The website adds the domain and selector to the DNS value. The publisher confirms that a witness saved this labeled record. We simulate 31 days passing so you can see the stronger public-record result. The reader checks the archive, not the publisher.</p>
+            <p class="hint">The website JSON adds the domain, selector and public key to the DNS fields. The publisher confirms that a witness saved this exact file. We simulate 31 days passing so you can see the stronger public-record result. The reader checks the archive, not the publisher.</p>
           </div>
           <p class="hint" id="publication-hint" role="status"></p>
           <button type="button" class="primary" id="create-document" hidden>Create a document</button>

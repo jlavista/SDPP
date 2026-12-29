@@ -13,6 +13,8 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	sdpp "github.com/jlavista/SDPP/libraries/go"
 )
 
 const wayback = "https://web.archive.org"
@@ -151,7 +153,8 @@ func archiveFile(ctx context.Context, file *fileFinding, auth string) *archiveRe
 		a.Error = "the capture was for a different URL"
 		return a
 	}
-	if _, err := time.Parse("20060102150405", job.Timestamp); err != nil {
+	at, err := time.Parse("20060102150405", job.Timestamp)
+	if err != nil {
 		a.Error = "missing or invalid capture timestamp"
 		return a
 	}
@@ -162,6 +165,7 @@ func archiveFile(ctx context.Context, file *fileFinding, auth string) *archiveRe
 		return a
 	}
 	req.Header.Set("User-Agent", "sdpp/"+version)
+	req.Header.Set("Accept-Encoding", "identity")
 	resp, err := publishClient.Do(req)
 	if err != nil {
 		a.Error = "could not read back the snapshot; check snapshots before retrying"
@@ -172,7 +176,7 @@ func archiveFile(ctx context.Context, file *fileFinding, auth string) *archiveRe
 		a.Error = fmt.Sprintf("snapshot not available for verification (HTTP %d); check snapshots before retrying", resp.StatusCode)
 		return a
 	}
-	got, err := io.ReadAll(io.LimitReader(resp.Body, int64(len(file.body))+1))
+	got, err := sdpp.ReadWitnessReplay(resp, at.Unix())
 	if err != nil || !bytes.Equal(got, file.body) {
 		a.Error = "snapshot does not match the checked file; Archive.org may have reused an older capture"
 		return a

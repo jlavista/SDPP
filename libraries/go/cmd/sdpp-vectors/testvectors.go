@@ -31,8 +31,6 @@ type vector struct {
 	DNSTXT               string  `json:"dns_txt"`
 	HTTPSURL             string  `json:"https_url"`
 	HTTPSBody            string  `json:"https_body"`
-	PubURL               string  `json:"pub_url"`
-	PubBody              string  `json:"pub_body"`
 	Binding              string  `json:"binding"`
 	Time                 int64   `json:"time"`
 	Source               *string `json:"source"`
@@ -70,8 +68,9 @@ func fileStem(k *mlKey) string {
 	return strings.Join([]string{p[:4], p[4:8], p[8:12], p[12:16], p[16:]}, "-")
 }
 
-func labeled(domain, selector, line string) string {
-	return strings.Replace(line, "v=SDPP1; ", "v=SDPP1; d="+domain+"; s="+selector+"; ", 1)
+func publisherLine(domain, selector string, k *mlKey) string {
+	return `{"v":"SDPP1","d":"` + domain + `","s":"` + selector + `","a":"` + k.alg +
+		`","p":"` + b64(k.pk) + `","ph":"` + k.fingerprint() + `"}`
 }
 
 func makeVector(id string, k *mlKey, domain, selector, binding string, t int64, source string, content []byte) vector {
@@ -90,10 +89,8 @@ func makeVector(id string, k *mlKey, domain, selector, binding string, t int64, 
 		Selector:             selector,
 		DNSOwner:             selector + "._sdpp." + domain,
 		DNSTXT:               k.dnsLine(),
-		HTTPSURL:             base + ".txt",
-		HTTPSBody:            labeled(domain, selector, k.dnsLine()) + "\n",
-		PubURL:               base + ".pub",
-		PubBody:              labeled(domain, selector, "v=SDPP1; a="+k.alg+"; p="+b64(k.pk)) + "\n",
+		HTTPSURL:             base + ".json",
+		HTTPSBody:            publisherLine(domain, selector, k) + "\n",
 		Binding:              binding,
 		Time:                 t,
 		ContentHex:           hex.EncodeToString(content),

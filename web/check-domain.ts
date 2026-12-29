@@ -1,22 +1,22 @@
 import {
   algorithmLabel, algorithmSpec, FormatError, httpsKeyUrl, httpsRecordLine, httpsRecordProblem, inspectPublicFile,
-  MAX_PUB_FILE, octets, owner, parseHttpsRecord, publicKeyUrl, revocationLine,
+  MAX_HTTPS_LINE, octets, owner, parseHttpsBody, revocationLine,
 } from './core';
 import {
-  checkPublicKeyFile, checkPublicRecord, pubFinding, publicRecordFinding, verdict, witnessFileWarning,
+  checkPublicRecord, publicRecordFinding, verdict, witnessFileWarning,
   type Finding,
 } from './domain-helpers';
 import { el, element } from './dom';
 import { diagnoseAgreement, endpoints, type ClassifiedDns } from './doh';
 import { registrationTexts, requestFailed, unavailableRegistration } from './registration-ui';
-import { inspectPublicKeyFile, inspectPublisherHttps, type HttpsCheck } from './network';
+import { inspectPublisherHttps, type HttpsCheck } from './network';
 import { inputDomain } from './results';
 import type { Registration } from './rdap';
 import { action, appendPermaLinks, provider } from './verifier-ui';
 import type { Assessment } from './witness';
 import { checkRelayedRecord } from './witness-relay';
 
-export { checkPublicKeyFile, pubFinding, verdict };
+export { verdict };
 
 const code = (text: string) => element('code', text);
 const quoted = (bytes: Uint8Array) => JSON.stringify(octets(bytes));
@@ -79,10 +79,10 @@ function httpsFinding(dns: ClassifiedDns, https: HttpsCheck | undefined, domain:
   const problem = httpsRecordProblem(https.body, domain, selector, key);
   if (!problem) {
     const warning = witnessFileWarning(https);
-    return { kind: warning ? 'warn' : 'verified', summary: `${https.reason} The labeled record matches the DNS key and identity${https.redirectedTo ? ` (after an allowed redirect to ${https.redirectedTo})` : ''}.${warning ? ` ${warning}` : ''}` };
+    return { kind: warning ? 'warn' : 'verified', summary: `${https.reason} The JSON record matches the DNS key and identity.${warning ? ` ${warning}` : ''}` };
   }
-  extras.push(lineDetails('Compare the two lines', [
-    ['Expected HTTPS record', httpsRecordLine(domain, selector, key.line)], ['HTTPS body', quoted(https.body)],
+  extras.push(lineDetails('Compare the DNS and website records', [
+    ['Expected DNS fields', key.line], ['HTTPS body', quoted(https.body)],
   ]));
   return {
     kind: 'invalid',
@@ -92,9 +92,8 @@ function httpsFinding(dns: ClassifiedDns, https: HttpsCheck | undefined, domain:
 }
 
 function render(target: HTMLElement, domain: string, selector: string, ownerName: string, resolverUrl: string,
-  dns: ClassifiedDns, https: HttpsCheck | undefined, pubCheck: HttpsCheck | undefined) {
-  const pub = pubFinding(dns, pubCheck);
-  const v = verdict(dns, https, pub, domain, selector, ownerName);
+  dns: ClassifiedDns, https: HttpsCheck | undefined) {
+  const v = verdict(dns, https, domain, selector, ownerName);
   const head = document.createElement('section');
   const badge = element('strong', v.badge);
   badge.dataset.kind = v.kind;
@@ -104,8 +103,7 @@ function render(target: HTMLElement, domain: string, selector: string, ownerName
   where.className = 'domain-meta';
   where.append('DNS record: ', code(ownerName));
   if (dns.key?.fingerprint && dns.diag.state !== 'indeterminate') {
-    where.append(document.createElement('br'), 'HTTPS record: ', code(httpsKeyUrl(domain, selector, dns.key.fingerprint)),
-      document.createElement('br'), 'Public key file: ', code(publicKeyUrl(domain, selector, dns.key.fingerprint)));
+    where.append(document.createElement('br'), 'HTTPS record: ', code(httpsKeyUrl(domain, selector, dns.key.fingerprint)));
   }
   head.append(where);
   if (dns.key?.revoked === false && v.kind !== 'invalid') {
@@ -115,7 +113,7 @@ function render(target: HTMLElement, domain: string, selector: string, ownerName
     }
     const revoked = revocationLine(dns.key.algorithm);
     lifecycleLines.push(['Revoke immediately in DNS (invalidates all files under this selector)', revoked],
-      ['Replace the existing .txt at its original URL and remove the .pub', httpsRecordLine(domain, selector, revoked)]);
+      ['Replace the JSON at its original URL (end with one LF); update or retire any legacy files', httpsRecordLine(domain, selector, revoked)]);
     head.append(lineDetails('How to retire or revoke this selector later', lifecycleLines));
   }
   const age = document.createElement('section');
@@ -124,11 +122,10 @@ function render(target: HTMLElement, domain: string, selector: string, ownerName
   target.replaceChildren(head,
     section('1. DNS TXT record and DNSSEC', dnsFinding(dns, ownerName)),
     section('2. Publisher HTTPS record', httpsFinding(dns, https, domain, selector)),
-    section('3. Public key file (.pub, optional)', pub),
     age,
     element('p', `Resolver: ${dns.diag.resolvers?.join(', ') || resolverUrl}.`));
   function update(record: Assessment) {
-    const result = verdict(dns, https, pub, domain, selector, ownerName, record);
+    const result = verdict(dns, https, domain, selector, ownerName, record);
     badge.textContent = result.badge;
     badge.dataset.kind = result.kind;
     summary.textContent = result.summary;
@@ -191,11 +188,9 @@ export function wireDomainChecker() {
     const dns = await diagnoseAgreement(ownerName, activeProvider);
     const classified = dns.diag.state !== 'indeterminate' && !!dns.key;
     // This is an explicit publisher diagnostic, not a reader's verification request.
-    const [https, pub] = await Promise.all([
-      classified && dns.diag.state === 'insecure' && dns.key?.fingerprint ? inspectPublisherHttps(domain, selector, dns.key.fingerprint) : undefined,
-      classified && dns.key?.fingerprint ? inspectPublicKeyFile(domain, selector, dns.key.fingerprint) : undefined,
-    ]);
-    const blocks = render(resultEl, domain, selector, ownerName, endpoints[activeProvider], dns, https, pub);
+    const https = dns.diag.state === 'insecure' && dns.key?.fingerprint && algorithmSpec(dns.key.algorithm)
+      ? await inspectPublisherHttps(domain, selector, dns.key.fingerprint) : undefined;
+    const blocks = render(resultEl, domain, selector, ownerName, endpoints[activeProvider], dns, https);
     const unsigned = dns.diag.state === 'insecure' && !!dns.key && !dns.key.revoked;
     if (classified && !dns.key!.revoked && algorithmSpec(dns.key!.algorithm)) {
       const block = element('section', '');
@@ -230,7 +225,7 @@ export function wireDomainChecker() {
   local.addEventListener('change', () => void action(offline, async () => {
     const file = local.files?.[0];
     if (!file) { offline.replaceChildren(); return; }
-    if (file.size > MAX_PUB_FILE) throw new FormatError('Oversized public file');
+    if (file.size > MAX_HTTPS_LINE) throw new FormatError('Oversized public file');
     const info = inspectPublicFile(new Uint8Array(await file.arrayBuffer()));
     offline.replaceChildren(element('p', `Well-formed ${info.algorithm} record for ${info.domain}, selector ${info.selector}. ` +
       'Authorization and ownership not verified.'),
@@ -246,7 +241,7 @@ export function wireDomainChecker() {
     const url = httpsKeyUrl(domain, selector, ph);
     const file = await inspectPublisherHttps(domain, selector, ph);
     if (!file.ok || !file.body) throw new Error(file.reason);
-    const record = parseHttpsRecord(octets(file.body).replace(/\n$/, ''));
+    const record = parseHttpsBody(octets(file.body));
     if (!record) throw new FormatError('Malformed public record');
     if (record.domain !== domain) throw new FormatError('Domain mismatch');
     if (record.selector !== selector) throw new FormatError('Selector mismatch');

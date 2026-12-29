@@ -667,15 +667,15 @@ pub fn lookup_key(domain: &str, selector: &str, resolver: &str) -> Result<Answer
 }
 
 /// GETs [`https_key_url`] independently of DNS TXT discovery. Checks the original domain, selector and
-/// full fingerprint. A match alone does not establish authorization. At most 512 octets, HTTP 200 and
-/// `text/plain`, following at most one redirect allowed by [`redirect_allowed`].
+/// full fingerprint. A match alone does not establish authorization. At most 4096 octets, HTTP 200 and
+/// `application/json`, following at most one redirect allowed by [`redirect_allowed`].
 pub fn fetch_https_key(domain: &str, selector: &str, ph: &str) -> Result<Vec<u8>> {
     let body = doh::fetch_https_key(domain, selector, ph)?;
     publication::check_https(&body, domain, selector, None, ph)?;
     Ok(body)
 }
 
-/// True only for status 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<hash-stem>.txt`, where the
+/// True only for status 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<hash-stem>.json`, where the
 /// alternate is `www.<domain>` or `<domain>` without its leading `www.` label (at least two labels remaining), on
 /// the default port, without userinfo, query or fragment. A relative `location` is resolved against the request URL.
 pub fn redirect_allowed(domain: &str, selector: &str, ph: &str, status: u16, location: &str) -> bool {

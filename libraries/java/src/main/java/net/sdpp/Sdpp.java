@@ -273,15 +273,15 @@ public final class Sdpp {
         return stem.toString();
     }
 
-    /** {@code https://<domain>/.well-known/sdpp/<hash-stem>.txt}. */
+    /** {@code https://<domain>/.well-known/sdpp/<hash-stem>.json}. */
     public static String httpsKeyUrl(String domain, String selector, String ph) {
         Core.owner(domain, selector);
-        return "https://" + domain + "/.well-known/sdpp/" + keyFileStem(ph) + ".txt";
+        return "https://" + domain + "/.well-known/sdpp/" + keyFileStem(ph) + ".json";
     }
 
-    private static String keyFileHeader(String domain, String selector) {
+    private static String keyFileHeader(String domain, String selector, String algorithm) {
         Core.owner(domain, selector);
-        return "v=SDPP1; d=" + domain + "; s=" + selector + "; ";
+        return "{\"v\":\"SDPP1\",\"d\":\"" + domain + "\",\"s\":\"" + selector + "\",\"a\":\"" + algorithm + "\",";
     }
 
     /** The labelled body to serve at {@link #httpsKeyUrl}, ending with one LF. */
@@ -289,23 +289,30 @@ public final class Sdpp {
         return httpsKeyFile(publicKey, domain, selector, null);
     }
 
-    /** The labelled HTTPS key file with an optional retirement cutoff. */
+    /** Canonical publisher JSON with an optional retirement cutoff and exactly one LF. */
     public static String httpsKeyFile(byte[] publicKey, String domain, String selector, Long notAfter) {
-        return keyFileHeader(domain, selector) + Core.keyRecordFields(publicKey, notAfter) + "\n";
+        Core.checkNotAfter(notAfter);
+        return keyFileHeader(domain, selector, keyAlgorithm(publicKey)) + "\"p\":\"" + Core.b64(publicKey)
+                + "\",\"ph\":\"" + keyFingerprint(publicKey) + "\"" + (notAfter == null ? "" : ",\"na\":" + notAfter) + "}\n";
     }
 
-    /** {@code https://<domain>/.well-known/sdpp/<hash-stem>.pub}. */
+    /** JSON revocation for the URL derived from the saved original fingerprint. */
+    public static String revocationHttpsKeyFile(String domain, String selector, String originalPh, String algorithm) {
+        keyFileStem(originalPh);
+        return keyFileHeader(domain, selector, Keys.algorithm(algorithm).name()) + "\"ph\":\"\"}\n";
+    }
+
+    /** Alias of {@link #httpsKeyUrl}. */
     public static String publicKeyUrl(String domain, String selector, String ph) {
-        Core.owner(domain, selector);
-        return "https://" + domain + "/.well-known/sdpp/" + keyFileStem(ph) + ".pub";
+        return httpsKeyUrl(domain, selector, ph);
     }
 
-    /** Labelled optional key download at {@link #publicKeyUrl}; never a source of authorization. */
+    /** Alias of {@link #httpsKeyFile(byte[], String, String)}. */
     public static String publicKeyFile(byte[] publicKey, String domain, String selector) {
-        return keyFileHeader(domain, selector) + "a=" + keyAlgorithm(publicKey) + "; p=" + Core.b64(publicKey) + "\n";
+        return httpsKeyFile(publicKey, domain, selector);
     }
 
-    /** Inspect either file by content only, without a lookup or an authorization decision. */
+    /** Inspect publisher JSON by content only, without a lookup or an authorization decision. */
     public static PublishedKey inspectKeyFile(byte[] body) {
         return PublishedKey.parse(body, PublishedKey.Source.OFFLINE);
     }
@@ -331,13 +338,10 @@ public final class Sdpp {
                 throw new SdppDiscoveryException("Selector reuse at " + name);
             }
             String target = httpsKeyUrl(file.domain(), file.selector(), file.ph());
-            var prior = files.get(target);
-            if (prior != null && (!prior.selector().equals(file.selector()) || !prior.ph().equals(file.ph())
-                    || !prior.algorithm().equals(file.algorithm()) || (prior.publicKeyBase64() == null
-                    && file.publicKeyBase64() == null && !prior.equals(file)))) {
+            var prior = files.putIfAbsent(target, file);
+            if (prior != null && !prior.equals(file)) {
                 throw new SdppDiscoveryException("Conflicting key files for " + target);
             }
-            if (file.publicKeyBase64() == null || prior == null) files.put(target, file);
         }
     }
 
@@ -602,8 +606,8 @@ public final class Sdpp {
     }
 
     /**
-     * GETs {@link #httpsKeyUrl} and returns the body: HTTPS only, no credentials, query or referrer, at most 512
-     * octets, HTTP 200 and {@code text/plain}, following at most one redirect allowed by {@link #redirectAllowed}.
+     * GETs {@link #httpsKeyUrl} and returns the body: HTTPS only, no credentials, query or referrer, at most 4096
+     * octets, HTTP 200 and {@code application/json}, following at most one redirect allowed by {@link #redirectAllowed}.
      */
     public static byte[] fetchHttpsKey(String domain, String selector, String ph) {
         return Doh.fetchHttpsKey(domain, selector, ph);
@@ -611,7 +615,7 @@ public final class Sdpp {
 
     /**
      * Whether the publisher HTTPS fetch may follow a redirect: status 301, 302, 307 or 308 to
-     * {@code https://<alternate>/.well-known/sdpp/<hash-stem>.txt} on the default port, where the alternate is
+     * {@code https://<alternate>/.well-known/sdpp/<hash-stem>.json} on the default port, where the alternate is
      * {@code www.<domain>} or {@code <domain>} without its leading {@code www.} label (at least two labels remaining);
      * no userinfo, query or fragment. A relative {@code location} is resolved against the request URL.
      */

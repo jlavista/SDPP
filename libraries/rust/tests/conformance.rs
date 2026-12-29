@@ -19,11 +19,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::rc::Rc;
 
-const TEST_VECTORS: &str = "sdpp-test-vectors-01.json";
+const TEST_VECTORS: &str = "sdpp-test-vectors-02.json";
 const KEY_FILES: &str = "sdpp-keyfile-vectors-00.json";
 const NEGATIVE: &str = "sdpp-negative-vectors-00.json";
-const DNS_CASES: &str = "sdpp-dns-assurance-cases-01.json";
-const WITNESSES: &str = "sdpp-witness-cases-02.json";
+const DNS_CASES: &str = "sdpp-dns-assurance-cases-02.json";
+const WITNESSES: &str = "sdpp-witness-cases-03.json";
 const TIMESTAMP: &str = "sdpp-timestamp-example-00.json";
 const EMBEDDED: &str = "sdpp-embedded-vectors-00.json";
 /// The reference vector the other fixtures build on.
@@ -103,9 +103,12 @@ fn vector_key(v: &Value) -> PrivateKey {
 #[test]
 fn witness_timelines_and_pointers() {
     let f = fixture(WITNESSES).unwrap();
-    let file = inspect_key_file(s(&f, "https_record").as_bytes()).unwrap();
+    assert_eq!(s(&f, "protocol"), "draft-lavista-sdpp-witness-05");
+    let expected = format!("{}\n", s(&f, "https_record"));
+    let file = inspect_key_file(expected.as_bytes()).unwrap();
     assert_eq!(file.url, s(&f, "url"));
     let vectors = fixture(TEST_VECTORS).unwrap();
+    assert_eq!(expected, s(vector(&vectors, REFERENCE), "https_body"));
     let record = s(vector(&vectors, REFERENCE), "record");
     for test in f["pointers"].as_array().unwrap() {
         let mut line = record.to_owned();
@@ -123,14 +126,14 @@ fn witness_timelines_and_pointers() {
                 continue;
             }
             let body = s(c, "body");
-            if !inspect_key_file(body.as_bytes()).is_ok_and(|file| file.public_key.is_none()) {
+            if inspect_key_file(body.as_bytes()).is_err() {
                 continue;
             }
             rows.push(Witness {
                 id: s(c, "id").into(), links: vec![], note: String::new(),
                 observations: vec![Observation {
                     at: c["at"].as_u64().unwrap(), url: s(c, "url").into(),
-                    matches: body.strip_suffix('\n').unwrap_or(body) == s(&f, "https_record"),
+                    matches: body == expected,
                 }],
             });
         }
@@ -157,7 +160,7 @@ fn witness_discovery_and_replay() {
     for test in f["dns"].as_array().unwrap() {
         let states = test["answers"].clone();
         let txt = s(v, "dns_txt").to_string();
-        let changed = s(&f, "record").to_string();
+        let changed = format!("{txt}; na=1");
         let called = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&called);
         let options = VerifyOptions {
@@ -197,7 +200,7 @@ fn witness_discovery_and_replay() {
             min_witnesses: 2,
             get: Some(Box::new(move |url, limit, at| {
                 if at.is_some() {
-                    assert_eq!(limit, 512);
+                    assert_eq!(limit, 4096);
                     assert!(url.ends_with(&format!("id_/{target}")));
                     return Ok(body.clone());
                 }
@@ -206,8 +209,8 @@ fn witness_discovery_and_replay() {
                 } else {
                     f["indexes"]["ia"].to_string()
                 };
-                // The witness fixture's synthetic key differs from the signed document vector.
-                Ok(index.replace("2026", "2016").replace(s(&f, "url"), &target).into_bytes())
+                assert_eq!(s(&f, "url"), target);
+                Ok(index.replace("2026", "2016").into_bytes())
             })),
             ..Default::default()
         },
@@ -295,7 +298,7 @@ fn calls() -> Calls {
     Rc::new(RefCell::new(vec![]))
 }
 
-// --- 1. sdpp-test-vectors-01.json ----------------------------------------------------
+// --- 1. sdpp-test-vectors-02.json ----------------------------------------------------
 
 #[test]
 fn reference_vectors() {
@@ -333,13 +336,10 @@ fn check_vector(v: &Value) {
     let ph = s(v, "key_fingerprint_base64");
     assert_eq!(https_key_url(domain, selector, ph).unwrap(), s(v, "https_url"), "{id}");
     assert_eq!(https_key_file(&public, domain, selector, None).unwrap(), s(v, "https_body"), "{id}");
-    assert_eq!(public_key_url(domain, selector, ph).unwrap(), s(v, "pub_url"), "{id}");
-    assert_eq!(public_key_file(&public, domain, selector).unwrap(), s(v, "pub_body"), "{id}");
-    for (body, url) in [("https_body", "https_url"), ("pub_body", "pub_url")] {
-        let filename = s(v, url).rsplit('/').next().unwrap();
-        let info = validate_key_file(s(v, body).as_bytes(), domain, selector, algorithm, ph, filename).unwrap();
-        assert_eq!(info.url, s(v, url), "{id}");
-    }
+    let filename = s(v, "https_url").rsplit('/').next().unwrap();
+    let info = validate_key_file(s(v, "https_body").as_bytes(), domain, selector, algorithm, ph, filename).unwrap();
+    assert_eq!(info.url, s(v, "https_url"), "{id}");
+    assert_eq!(info.public_key.as_deref(), Some(public.as_slice()), "{id}");
 
     let content = hex(s(v, "content_hex"));
     assert_eq!(b64e(&Sha512::digest(&content)), s(v, "content_hash_base64"), "{id}");
@@ -532,7 +532,7 @@ fn negative_vectors() {
     }
 }
 
-// --- 3. sdpp-dns-assurance-cases-01.json ---------------------------------------------
+// --- 3. sdpp-dns-assurance-cases-02.json ---------------------------------------------
 
 #[test]
 fn dns_assurance_cases() {

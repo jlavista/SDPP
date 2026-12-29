@@ -194,7 +194,7 @@ function timestampFact(row: Result, time: TimeEvidence, tsaSource?: TsaSource): 
   if (time.status === 'absent') {
     const nodes: Node[] = [element('span', 'No independent timestamp supplied.')];
     if (row.time !== null && row.status !== 'Invalid') {
-      nodes.push(sub(`Publisher claimed ${formatUtc(row.time).human} (self-reported, not independently verified).`));
+      nodes.push(sub(`Signer claimed ${formatUtc(row.time).human} (self-reported, not independently verified).`));
     }
     return factRow('Timestamp', ...nodes);
   }
@@ -426,6 +426,11 @@ export function show(
         : row.reason);
       reason.className = 'verdict-reason';
       body.append(headline, reason);
+      if (row.domain === 'sdpp.net' && row.selector === 'witness1') {
+        const role = element('p', 'This result concerns the witness signature only. It does not verify current publisher authorization, prove when the record was fetched, or count as an independent archive capture.');
+        role.className = 'verdict-warning';
+        body.append(role);
+      }
       if (success && !fixture && row.recent) {
         const warning = element('p', `Warning: the oldest public copy found of this key is less than ${
           row.threshold! / 86400} days old. If you didn't expect a new key, check with the publisher.`);

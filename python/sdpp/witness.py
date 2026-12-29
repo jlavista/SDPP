@@ -19,8 +19,21 @@ THRESHOLD = 30 * 86400  # a younger oldest match is `recent`: a warning, never a
 IDS = ("ia", "arquivo", "perma")
 MAX_CAPTURES = 8
 MAX_INDEX_BYTES = 65536
+MAX_GZIP_BYTES = 8192
 INDEX = {"ia": "https://web.archive.org/cdx/search/cdx", "arquivo": "https://arquivo.pt/wayback/cdx"}
 REPLAY = {"ia": "https://web.archive.org/web/", "arquivo": "https://arquivo.pt/noFrame/replay/"}
+
+
+@dataclass(frozen=True)
+class Target:
+    domain: str
+    selector: str
+    dns: str
+    ph: str
+
+    @property
+    def url(self):
+        return doh.https_key_url(self.domain, self.selector, self.ph)
 
 
 @dataclass(frozen=True)
@@ -69,18 +82,20 @@ def assess(witnesses: tuple[Witness, ...], now: int, minimum=1, threshold=THRESH
                       boundary if boundary >= 0 and not run else None)
 
 
-def observation(url: str, key: str, original: str, status: int, at: int, body: bytes, replay: str, now: int):
-    if original != url or status != 200 or at < 0 or at > now or len(body) > core.MAX_HTTPS_KEY:
+def observation(target: Target, original: str, status: int, at: int, body: bytes, replay: str, now: int):
+    if original != target.url or status != 200 or at < 0 or at > now:
         return None
     try:
         item = core.inspect_key_file(body)
     except core.FormatError:
         return None
-    if item.public_key is not None:
-        return None
-    # At the exact URL a well-formed different identity, digest or tombstone is evidence of conflict.
-    matches = body.removesuffix(b"\n") == key.encode("ascii") and (item.ph is None or item.url == url)
-    return Observation(at, matches, replay)
+    # At the exact URL a well-formed mismatch is a conflict, not a new lookup target.
+    try:
+        item.check(target.domain, target.selector, target.ph, filename=core.key_file_stem(target.ph) + ".json",
+                   dns_txt=target.dns)
+    except core.FormatError:
+        return Observation(at, False, replay)
+    return Observation(at, True, replay)
 
 
 def _index(identifier: str, url: str, data: bytes, now: int):
@@ -109,7 +124,7 @@ def _index(identifier: str, url: str, data: bytes, now: int):
 
 
 _lock = Lock()
-_cache: dict[tuple[str, str, str, str], tuple[float, tuple, str]] = {}
+_cache: dict[tuple[str, Target], tuple[float, tuple, str]] = {}
 _backoff: dict[str, float] = {}
 
 
@@ -135,11 +150,15 @@ def _get(identifier, url, limit, deadline, at=None):
             parsed = parsedate_to_datetime(date)
             if parsed.tzinfo is None or parsed.timestamp() != at:
                 raise core.DiscoveryError("Replay date differs from the index")
-        return doh.response_bytes(response, None, limit, deadline)
+        if at is None:
+            return doh.response_bytes(response, None, limit, deadline)
+        return doh.response_bytes(response, "application/json", min(limit, core.MAX_HTTPS_KEY), deadline,
+                                  gzip_limit=MAX_GZIP_BYTES)
 
 
-def _read(identifier, url, key, ph, now, get):
-    cache_key = (identifier, url, key, ph)
+def _read(identifier, target, now, get):
+    url = target.url
+    cache_key = (identifier, target)
     if get is _get:
         with _lock:
             hit = _cache.get(cache_key)
@@ -162,7 +181,7 @@ def _read(identifier, url, key, ph, now, get):
         for at, stamp in dates:
             replay = f"{REPLAY[identifier]}{stamp}id_/{url}"
             body = get(identifier, replay, core.MAX_HTTPS_KEY, deadline, at)
-            row = observation(url, key, url, 200, at, body, replay, now)
+            row = observation(target, url, 200, at, body, replay, now)
             if row is not None:
                 captures.append(row)
     except (httpx.HTTPError, OSError, core.DiscoveryError, ValueError, OverflowError, RecursionError) as exc:
@@ -177,9 +196,9 @@ def _read(identifier, url, key, ph, now, get):
 
 
 def check(domain, selector, key, pointers=(), *, ph=None, ids=None, minimum=1, threshold=THRESHOLD, now=None, get=None):
-    ph = core.publication_ph(key, ph)
-    url = doh.https_key_url(domain, selector, ph)
-    expected = core.identified_line(domain, selector, key)
+    domain = core.input_domain(domain)
+    core.owner(domain, selector)
+    target = Target(domain, selector, key, core.publication_ph(key, ph))
     selected = policy(ids, minimum, threshold)
     now = int(time.time()) if now is None else now
 
@@ -188,7 +207,7 @@ def check(domain, selector, key, pointers=(), *, ph=None, ids=None, minimum=1, t
             links = tuple("https://perma.cc/" + core.check_witness_pointer(p)[6:]
                           for p in pointers if p.startswith("perma:"))
             return Witness(identifier, links=links, note="Link only; no anonymous raw replay")
-        rows, note = _read(identifier, url, expected, ph, now, get or _get)
+        rows, note = _read(identifier, target, now, get or _get)
         return Witness(identifier, rows, note=note or ("" if rows else "No usable capture"))
 
     with ThreadPoolExecutor(max_workers=2) as workers:

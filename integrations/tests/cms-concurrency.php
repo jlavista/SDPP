@@ -78,7 +78,7 @@ namespace {
     require_once $root . '/drupal/src/Form/SettingsForm.php';
     require_once $root . '/ojs/SdppSettingsForm.php';
 
-    $vectors = json_decode(file_get_contents($root . '/../fixtures/sdpp-test-vectors-01.json'), true)['vectors'];
+    $vectors = json_decode(file_get_contents($root . '/../fixtures/sdpp-test-vectors-02.json'), true)['vectors'];
     $factory = new class implements \Drupal\Core\Config\ConfigFactoryInterface, \Drupal\Core\Config\StorageInterface {
         public array $values = [];
         private ?object $cached = null;
@@ -102,10 +102,10 @@ namespace {
     $markup = $states = $forms = [];
     foreach (array_slice($vectors, 0, 2) as $i => $vector) {
         $states[$i] = new \Drupal\Core\Form\FormStateInterface(['domain' => $vector['domain'], 'active_selector' => 'key1',
-            'key_txt' => str_replace('s=key2;', 's=key1;', $vector['https_body'])]);
+            'key_json' => str_replace('"key2"', '"key1"', $vector['https_body'])]);
         $form->validateForm($markup, $states[$i]);
         $forms[$i] = new SdppSettingsForm($journal, 3);
-        $forms[$i]->data = ['domain' => $vector['domain'], 'activeSelector' => 'key1', 'keyTxt' => $states[$i]->getValue('key_txt')];
+        $forms[$i]->data = ['domain' => $vector['domain'], 'activeSelector' => 'key1', 'keyJson' => $states[$i]->getValue('key_json')];
         check($forms[$i]->validate(), "OJS publication $i validates before either save");
     }
     $form->submitForm($markup, $states[0]);

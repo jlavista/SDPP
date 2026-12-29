@@ -1,6 +1,6 @@
 # SDPP Provenance Module for Drupal 10 / 11 (0.4.0-preview.9)
 
-Publish post-quantum SDPP domain keys directly from Drupal at `/.well-known/sdpp/<hash-stem>.{txt,pub}` (with exact `text/plain` and CORS headers) and automatically sign uploaded PDFs, images, and documents with ML-DSA.
+Publish post-quantum SDPP domain keys directly from Drupal at `/.well-known/sdpp/<hash-stem>.json` (with `application/json` and CORS headers) and automatically sign uploaded PDFs, images, and documents with ML-DSA.
 
 ## Installation
 
@@ -14,8 +14,8 @@ Publish post-quantum SDPP domain keys directly from Drupal at `/.well-known/sdpp
    drush en sdpp -y && drush cr
    ```
 4. Open **Configuration → Web services → SDPP Provenance** (`/admin/config/services/sdpp`):
-   - Generate an ML-DSA-87 key right in your browser (private `.pem` stays offline on your machine; only public `.txt` and `.pub` are saved to Drupal).
-   - Click **Save configuration** — Drupal immediately serves `/.well-known/sdpp/<hash-stem>.txt` and `.pub`.
+   - Generate an ML-DSA-87 key right in your browser (the private `.pem` stays on your machine; Drupal stores only public information).
+   - Click **Save configuration** — Drupal immediately serves `/.well-known/sdpp/<hash-stem>.json`.
    - Use DNSSEC if available. Add the DNS TXT record at `<selector>._sdpp.<domain>`.
    - For unsigned DNS, [request a capture](https://sdpp.net/publishers.html#witnesses) and select both the public record and website checks. Click **Check domain setup** before signing.
 
@@ -45,9 +45,11 @@ Drupal's default `.htaccess` allows `/.well-known/` through to `index.php`. If y
 
 ## Selector lifetime
 
-Paste complete labeled website files, not the DNS value or bare Base64. The `.txt` is `v=SDPP1; d=example.org; s=press1; a=mldsa87; ph=…` and the optional `.pub` uses `p=…` instead. Both end in LF. DNS omits `d` and `s`. Use a lowercase ASCII signing domain; IDNA A-labels require PHP intl.
+Paste one publisher JSON line, not DNS or bare Base64. Drupal serves it with one terminal LF (4096 bytes maximum). Keep `v`, `d`, `s`, `a`, `p`, `ph` and optional `na` in that order without spaces or escapes. DNS omits `d`, `s` and `p`. Use a lowercase ASCII signing domain; IDNA A-labels require PHP intl.
 
-The filename stem uses the first 20 lowercase Base32 symbols of the decoded SHA-512 fingerprint, grouped by fours with hyphens. Only the raw ML-DSA public-key bytes are hashed (2592 for ML-DSA-87, 1952 for ML-DSA-65). Keep a private list of all selectors and full fingerprints. Use a fresh selector and key when rotating. Never relabel a domain or reuse a path. Set a retirement cutoff (`; na=<unix-seconds>`) at most once. To revoke, update DNS immediately, then publish a labeled `.txt` with the same identity and algorithm, empty `ph=` and no `na`. Drupal retains the original digest for the same URL and removes `.pub`. For unsigned DNS, request a fresh [witness capture](https://sdpp.net/publishers.html#witnesses) after every change. A surviving file alone cannot establish past authorization.
+The stem uses the first 20 lowercase Base32 symbols of the decoded SHA-512 fingerprint, grouped by fours with hyphens. `p` and `ph` are standard padded Base64 of the raw ML-DSA key (2592 bytes for ML-DSA-87, 1952 for ML-DSA-65) and its full digest. Save every selector and full fingerprint. Rotate with a fresh selector and key; never relabel or reuse a path. Set the same integer `na` cutoff (Unix seconds) once in DNS and JSON. To revoke, update DNS immediately, then publish JSON with the same identity and algorithm, empty `"ph":""` and no `p` or `na`. Drupal retains the original URL.
+
+After upgrading, rebuild Drupal’s route cache. Older records with verified key bytes or a tombstone automatically serve JSON. If only a fingerprint was saved, the selector and path stay reserved but cannot serve JSON until you supply matching JSON with the original key and any cutoff. Update or retire separate static copies when changing a record. For unsigned DNS, request a fresh [witness capture](https://sdpp.net/publishers.html#witnesses) of the JSON URL after upgrading or changing a record. A capture at another URL does not count.
 
 ## License
 

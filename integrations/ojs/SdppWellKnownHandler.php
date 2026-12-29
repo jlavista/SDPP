@@ -2,16 +2,15 @@
 
 /**
  * @file plugins/generic/sdpp/SdppWellKnownHandler.php
- * Serves /.well-known/sdpp/<hash-stem>.txt and /.well-known/sdpp/<hash-stem>.pub
- * with exact Content-Type: text/plain and CORS headers.
+ * Serves /.well-known/sdpp/<hash-stem>.json with CORS.
  */
 
 declare(strict_types=1);
 
 final class SdppWellKnownHandler {
-    public static function serve(SdppPlugin $plugin, int $contextId, string $stem, string $ext): void {
+    public static function serve(SdppPlugin $plugin, int $contextId, string $stem): void {
         $method = isset($_SERVER['REQUEST_METHOD']) ? strtoupper((string) $_SERVER['REQUEST_METHOD']) : 'GET';
-        header('Content-Type: text/plain; charset=utf-8');
+        header('Content-Type: application/json');
         header('Access-Control-Allow-Origin: *');
         header('Access-Control-Allow-Methods: GET, HEAD, OPTIONS');
         header('Access-Control-Max-Age: 86400');
@@ -31,11 +30,12 @@ final class SdppWellKnownHandler {
         $host = strtolower(preg_replace('/:\d+$/D', '', (string) ($_SERVER['HTTP_HOST'] ?? '')) ?? '');
         try {
             $entries = $plugin->domainEntries($host, $contextId);
-            $body = SdppPublication::body($entries, $host, $stem, $ext);
+            $body = SdppPublication::body($entries, $host, $stem);
         } catch (InvalidArgumentException $e) {
             $body = null;
         }
         if ($body === null) {
+            header('Content-Type: text/plain; charset=utf-8');
             header('Cache-Control: no-store');
             http_response_code(404);
             if ($method === 'GET') {

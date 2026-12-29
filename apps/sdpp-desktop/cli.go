@@ -69,7 +69,7 @@ Commands:
   inspect            Show a file's format and signature records without network access
   inspect-key        Read a renamed public file offline (unverified)
   lookup-key         Explicitly check a current or historical publisher file without SDPP DNS
-  check-domain       Check a domain's published key: DNS TXT record, HTTPS line and .pub file
+  check-domain       Check a domain's DNS TXT record, HTTPS JSON and witness captures
   strip              Write the exact signed original without its embedded signature
   timestamp          Add a trusted RFC 3161 timestamp to a signature (request, fetch, validate, attach)
   preserve           Save current DNSSEC authorization with a joint timestamp (requires consent)
@@ -102,14 +102,13 @@ Close the window, click Quit in the app, or press Ctrl+C to stop it.`,
 	"keygen": `Usage: sdpp keygen --domain DOMAIN --selector NAME [--alg mldsa87|mldsa65] [--out-dir DIR] [--key FILE]
                    [--passphrase-env NAME] [--insecure-plaintext] [--json]
 
-Creates a new ML-DSA signing key for DOMAIN and writes three new files (it never overwrites one):
+Creates a new ML-DSA signing key for DOMAIN and writes two new files (it never overwrites one):
   NAME.pem  the private key (PKCS#8, encrypted with a passphrase that is asked for twice). Its first
             lines name DOMAIN and NAME, so signing never asks for them
-  STEM.txt  labeled record (domain, selector, algorithm and SHA-512 fingerprint)
-  STEM.pub  labeled public key (optional). STEM comes from the fingerprint, not NAME.
+  STEM.json  public key record. STEM comes from the SHA-512 fingerprint, not NAME.
 Publish the printed DNS value at NAME._sdpp.DOMAIN. DNSSEC is recommended and needs no website files.
-For unsigned DNS, serve STEM.txt at https://DOMAIN/.well-known/sdpp/STEM.txt and confirm a matching
-witness capture before signing. Keep the .pem file private. Never reuse a selector.
+For unsigned DNS, serve STEM.json unchanged as application/json at https://DOMAIN/.well-known/sdpp/STEM.json
+and confirm a matching witness capture before signing. Keep the .pem file private. Never reuse a selector.
 
 Options:
   --domain DOMAIN         signing domain, e.g. example.org
@@ -178,7 +177,7 @@ key file against DNS and prints manual links. With --confirm it also submits to 
 in IA_ACCESS_KEY and IA_SECRET_KEY or PERMA_API_KEY. Arquivo.pt is manual. Submitted is not
 confirmed. Only public pointers are kept in ~/.sdpp/witnesses for subsequent signatures.
 Use save --pointer to remember an existing Perma.cc link after inspecting it yourself.
-After revoking DNS immediately, supply --ph ORIGINAL_PH to save or check the labeled tombstone
+After revoking DNS immediately, supply --ph ORIGINAL_PH to save or check the JSON tombstone
 at its prior URL. A matching capture cannot restore authorization.`,
 	"evidence": `Usage: sdpp evidence add-witness FILE [--pointer perma:AB12-CD34] [--out PATH]
 
@@ -232,7 +231,7 @@ Internal consistency does not establish authorization or ownership.`,
 	"lookup-key": `Usage: sdpp lookup-key --domain DOMAIN --selector NAME --ph PH [--json]
        sdpp lookup-key --record FILE [--json]
 
-Explicitly contact the publisher for the labeled .txt at the original full fingerprint, even
+Explicitly contact the publisher for the .json record at the original full fingerprint, even
 without SDPP DNS. FILE must contain exactly one valid signature. The command checks the
 signature and, for an embedded document, its content before contacting the declared domain.
 The publisher sees your IP, lookup path and time. This diagnostic never verifies authorization.`,
@@ -244,11 +243,11 @@ After the na= cutoff a key is retired, not ready. Even before then, every signat
 a trusted RFC 3161 timestamp with an upper bound at or before the cutoff.
 
 Unsigned DNS requires three independent matching answers and a matching witness capture
-of https://DOMAIN/.well-known/sdpp/STEM.txt (HTTP 200, text/plain, labeled line, optional final LF, no
+of https://DOMAIN/.well-known/sdpp/STEM.json (HTTP 200, application/json, exactly one final LF, no
 redirect). Internet Archive and Arquivo.pt see your address and the key URL. A new match suffices; readers
 see a new-key warning until it is 30 days old. A conflicting latest capture blocks readiness.
 
-This diagnostic derives STEM from DNS ph and checks the website record and optional STEM.pub.
+This diagnostic derives STEM from DNS ph and checks the website JSON record (4096 bytes maximum).
 Access-Control-Allow-Origin: * enables browser checks.
 Domain age from data.iana.org and the registry (RDAP) is informational. Exit code 0 only when ready,
 1 otherwise.
@@ -627,7 +626,7 @@ func (c *cli) row(label, value string) { fmt.Fprintf(c.stdout, "  %-12s %s\n", l
 
 // --- keygen ---------------------------------------------------------------------------------------
 
-// createdKey describes a new key and its three files.
+// createdKey describes a new key and its private PEM and public JSON files.
 type createdKey struct {
 	Algorithm string `json:"algorithm"`
 	Domain    string `json:"domain"`
@@ -638,13 +637,10 @@ type createdKey struct {
 	Tombstone string `json:"https_revocation"`
 	HTTPSURL  string `json:"https_url"`
 	HTTPSFile string `json:"https_file"`
-	PubURL    string `json:"pub_url"`
-	PubFile   string `json:"pub_file"`
 	KeyFile   string `json:"private_key"`
 	Encrypted bool   `json:"encrypted"`
 	pem       string
 	httpsBody string
-	pubBody   string
 }
 
 func publication(key *sdpp.PrivateKey, domain, selector, dir string) (*createdKey, error) {
@@ -658,25 +654,19 @@ func publication(key *sdpp.PrivateKey, domain, selector, dir string) (*createdKe
 		return nil, err
 	}
 	_, ph, _ := strings.Cut(line, "; ph=")
-	httpsBody, err := sdpp.HTTPSRecordFile(domain, selector, ph, line)
-	if err != nil {
-		return nil, err
-	}
-	pubBody, err := sdpp.PublicKeyFile(public, domain, selector)
+	httpsBody, err := sdpp.HTTPSRecordFile(domain, selector, ph, line, public)
 	if err != nil {
 		return nil, err
 	}
 	httpsURL, _ := sdpp.HTTPSKeyURL(domain, selector, ph)
-	pubURL, _ := sdpp.PublicKeyURL(domain, selector, ph)
 	stem, _ := sdpp.KeyFileStem(ph)
 	revoke, _ := sdpp.RevocationTXTRecord(key.Algorithm())
 	tombstone, _ := sdpp.HTTPSRecordFile(domain, selector, ph, revoke)
 	return &createdKey{Algorithm: key.Algorithm(), Domain: domain, Selector: selector, DNSName: owner, DNSTXT: line, PH: ph, Tombstone: tombstone,
-		HTTPSURL: httpsURL, HTTPSFile: filepath.Join(dir, stem+".txt"), PubURL: pubURL, PubFile: filepath.Join(dir, stem+".pub"),
-		httpsBody: httpsBody, pubBody: pubBody}, nil
+		HTTPSURL: httpsURL, HTTPSFile: filepath.Join(dir, stem+".json"), httpsBody: httpsBody}, nil
 }
 
-// createKey generates a key and writes its three files (none may exist; nothing is left behind on
+// createKey generates a key and writes its two files (neither may exist; nothing is left behind on
 // failure). A nil passphrase writes the private key unencrypted.
 func createKey(alg, domain, selector, dir, keyPath string, passphrase []byte) (*createdKey, error) {
 	key, err := sdpp.GenerateKey(alg)
@@ -691,7 +681,7 @@ func createKey(alg, domain, selector, dir, keyPath string, passphrase []byte) (*
 	if err := os.MkdirAll(dir, 0o777); err != nil {
 		return nil, err
 	}
-	if err := checkPublication(dir, domain, selector, k.HTTPSFile, k.PubFile); err != nil {
+	if err := checkPublication(dir, domain, selector, k.HTTPSFile, nil); err != nil {
 		return nil, err
 	}
 	k.pem, err = sdpp.ExportPrivateKey(key, domain, selector, passphrase)
@@ -703,7 +693,7 @@ func createKey(alg, domain, selector, dir, keyPath string, passphrase []byte) (*
 		path string
 		data string
 		perm os.FileMode
-	}{{keyPath, k.pem, 0o600}, {k.HTTPSFile, k.httpsBody, 0o666}, {k.PubFile, k.pubBody, 0o666}} {
+	}{{keyPath, k.pem, 0o600}, {k.HTTPSFile, k.httpsBody, 0o666}} {
 		if err := writeNew(f.path, []byte(f.data), f.perm); err != nil {
 			for _, p := range written {
 				os.Remove(p)
@@ -748,8 +738,8 @@ func (c *cli) keygen(args []string) (int, error) {
 	if keyPath == "" {
 		keyPath = filepath.Join(dir, selector.v+".pem")
 	}
-	if ext := strings.ToLower(filepath.Ext(keyPath)); ext == ".txt" || ext == ".pub" {
-		return 2, usageError{"--key must not use a public file extension (.txt or .pub)"}
+	if ext := strings.ToLower(filepath.Ext(keyPath)); ext == ".json" || ext == ".txt" || ext == ".pub" {
+		return 2, usageError{"--key must not use a public file extension (.json, .txt or .pub)"}
 	}
 	if err := refuseExisting(keyPath); err != nil {
 		return 2, err
@@ -794,24 +784,20 @@ func (c *cli) keygen(args []string) (int, error) {
 		state = "NOT encrypted"
 	}
 	out := c.stdout
-	txtPath, pubPath := k.HTTPSFile, k.PubFile
 	fmt.Fprintf(out, "Created an %s key (post-quantum signature) for %s, selector %s:\n", algorithmName(k.Algorithm), domain.v, selector.v)
 	fmt.Fprintf(out, "  %s  private key (%s): keep it private and backed up, never publish it\n", keyPath, state)
-	fmt.Fprintf(out, "  %s  key record\n", txtPath)
-	fmt.Fprintf(out, "  %s  public key\n", pubPath)
+	fmt.Fprintf(out, "  %s  public key record\n", k.HTTPSFile)
 	fmt.Fprintln(out)
 	fmt.Fprintln(out, "Use DNSSEC if possible. Never reuse a selector, even after revocation or deletion.")
 	fmt.Fprintln(out, "1. Publish this DNS TXT record:")
 	fmt.Fprintf(out, "     Name   %s\n", k.DNSName)
 	fmt.Fprintf(out, "     Value  %s\n", k.DNSTXT)
-	fmt.Fprintf(out, "2. For unsigned DNS, serve %s, unchanged and without redirects, at\n", filepath.Base(txtPath))
+	fmt.Fprintf(out, "2. For unsigned DNS, serve %s unchanged as application/json without redirects at\n", filepath.Base(k.HTTPSFile))
 	fmt.Fprintf(out, "     %s\n", k.HTTPSURL)
-	fmt.Fprintf(out, "3. Recommended: serve %s at\n", filepath.Base(pubPath))
-	fmt.Fprintf(out, "     %s\n", k.PubURL)
-	fmt.Fprintln(out, "4. For unsigned DNS, request a capture and confirm a matching replay before signing:")
+	fmt.Fprintln(out, "3. For unsigned DNS, request a capture and confirm a matching replay before signing:")
 	fmt.Fprintf(out, "     sdpp witness save --domain %s --selector %s\n", domain.v, selector.v)
 	fmt.Fprintf(out, "     sdpp witness status --domain %s --selector %s\n", domain.v, selector.v)
-	fmt.Fprintf(out, "Save the original ph for revocation: %s\nAt the original .txt URL, the revocation file is:\n%s", k.PH, k.Tombstone)
+	fmt.Fprintf(out, "Save the original ph for revocation: %s\nAt the original .json URL, the revocation file is:\n%s", k.PH, k.Tombstone)
 	return 0, nil
 }
 
@@ -1245,7 +1231,7 @@ func authorization(r sdpp.Result) string {
 	case sdpp.StatusVerifiedDNS, sdpp.StatusVerifiedPublicRecord:
 		return "Three independent resolvers agree on " + owner
 	case sdpp.StatusVerifiedDNSHTTPS:
-		return fmt.Sprintf("key record at %s (zone not DNSSEC-signed) and the matching labeled HTTPS file at %s", owner, r.HTTPSURL)
+		return fmt.Sprintf("key record at %s (zone not DNSSEC-signed) and the matching HTTPS JSON file at %s", owner, r.HTTPSURL)
 	}
 	return ""
 }

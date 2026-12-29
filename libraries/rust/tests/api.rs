@@ -116,10 +116,11 @@ fn publishing_helpers_for_both_algorithms() {
         assert_eq!((key_fingerprint(&public).unwrap(), ph.len()), (ph.clone(), 88));
         let txt = format!("v=SDPP1; a={alg}; ph={ph}");
         assert_eq!(dns_txt_record(&public, None).unwrap(), txt);
-        let labeled = format!("v=SDPP1; d=example.org; s=key1; a={alg}");
-        assert_eq!(https_key_file(&public, "example.org", "key1", None).unwrap(), format!("{labeled}; ph={ph}\n"));
+        let p = STANDARD.encode(&public);
+        let json = format!(r#"{{"v":"SDPP1","d":"example.org","s":"key1","a":"{alg}","p":"{p}","ph":"{ph}"}}"#) + "\n";
+        assert_eq!(https_key_file(&public, "example.org", "key1", None).unwrap(), json);
         let raw = public_key_file(&public, "example.org", "key1").unwrap();
-        assert_eq!(raw, format!("{labeled}; p={}\n", STANDARD.encode(&public)));
+        assert_eq!(raw, json);
         assert_eq!(inspect_key_file(raw.as_bytes()).unwrap().public_key.as_deref(), Some(public.as_slice()));
         assert_eq!(revocation_txt_record(Some(alg)).unwrap(), format!("v=SDPP1; a={alg}; ph="));
         let fresh = generate_key(Some(alg)).unwrap();
@@ -131,8 +132,8 @@ fn publishing_helpers_for_both_algorithms() {
     assert_eq!(revocation_txt_record(None).unwrap(), "v=SDPP1; a=mldsa87; ph=");
     assert_eq!(dns_name("example.org", "key1").unwrap(), "key1._sdpp.example.org");
     let ph = key_fingerprint(vector_key().public_key()).unwrap();
-    assert_eq!(https_key_url("example.org", "key1", &ph).unwrap(), "https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt");
-    assert_eq!(public_key_url("example.org", "key1", &ph).unwrap(), "https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.pub");
+    assert_eq!(https_key_url("example.org", "key1", &ph).unwrap(), "https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.json");
+    assert_eq!(public_key_url("example.org", "key1", &ph), https_key_url("example.org", "key1", &ph));
     for bad in ["ed25519", "MLDSA87", "mldsa44", ""] {
         assert!(matches!(generate_key(Some(bad)), Err(Error::InvalidArgument(_))), "{bad}");
         assert!(revocation_txt_record(Some(bad)).is_err(), "{bad}");
@@ -244,37 +245,34 @@ fn renamed_public_files_recover_identity_but_not_authorization() {
     let k = vector_key();
     let (d, s) = ("example.org", "key1");
     let ph = "Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==";
-    let txt = https_key_file(k.public_key(), d, s, None).unwrap();
-    assert_eq!(txt, format!("v=SDPP1; d=example.org; s=key1; a=mldsa87; ph={ph}\n"));
-    let raw = public_key_file(k.public_key(), d, s).unwrap();
+    let json = https_key_file(k.public_key(), d, s, None).unwrap();
     let root = scratch("sdpp-renamed-public-records");
-    let download = root.join("download.txt");
-    for (ext, body) in [("txt", &txt), ("pub", &raw)] {
-        let filename = format!("gh7q-lenc-mzts-7hep-z4d3.{ext}");
-        let original = root.join(&filename);
+    let download = root.join("download");
+    for body in [&json, &https_key_file(k.public_key(), d, s, Some(0)).unwrap()] {
+        let filename = "gh7q-lenc-mzts-7hep-z4d3.json";
+        let original = root.join(filename);
         std::fs::write(&original, body.as_bytes()).unwrap();
         std::fs::rename(&original, &download).unwrap();
         let bytes = std::fs::read(&download).unwrap();
         std::fs::remove_file(&download).unwrap();
         let info = inspect_key_file(&bytes).unwrap();
         let line = body.strip_suffix('\n').unwrap();
-        assert_eq!(inspect_key_file(line.as_bytes()).unwrap(), info);
-        for ending in ["\r", "\r\n", "\n\n", "\n\r\n"] {
+        for ending in ["", "\r", "\r\n", "\n\n", "\n\r\n"] {
             let bad = format!("{line}{ending}");
             assert!(inspect_key_file(bad.as_bytes()).is_err());
-            assert!(validate_key_file(bad.as_bytes(), d, s, k.algorithm(), ph, &filename).is_err());
+            assert!(validate_key_file(bad.as_bytes(), d, s, k.algorithm(), ph, filename).is_err());
         }
         assert_eq!(info.filename, filename);
         assert_eq!(info.url, format!("https://example.org/.well-known/sdpp/{filename}"));
         assert_eq!((info.domain.as_str(), info.selector.as_str(), info.ph.as_str()), (d, s, ph));
-        assert_eq!(info, validate_key_file(&bytes, d, s, k.algorithm(), ph, &filename).unwrap());
+        assert_eq!(info, validate_key_file(&bytes, d, s, k.algorithm(), ph, filename).unwrap());
         assert!(!is_verified(&verify_sidecar(CONTENT, &bytes, no_dns(), no_https())));
-        assert_eq!(validate_key_file(&bytes, d, s, k.algorithm(), ph, "download.txt"), Err(Error::KeyFilenameMismatch));
-        for tag in ["d=example.org; ", "s=key1; ", "a=mldsa87; ", "v=SDPP1; "] {
+        assert_eq!(validate_key_file(&bytes, d, s, k.algorithm(), ph, "download"), Err(Error::KeyFilenameMismatch));
+        for tag in [r#""d":"example.org","#, r#""s":"key1","#, r#""a":"mldsa87","#, r#""v":"SDPP1","#] {
             assert_eq!(bytes.windows(tag.len()).filter(|w| *w == tag.as_bytes()).count(), 1);
-            for replacement in ["".into(), tag.repeat(2), format!("{}=; ", tag.split_once('=').unwrap().0)] {
+            for replacement in ["".into(), tag.repeat(2), format!("{}:\"\",", tag.split_once(':').unwrap().0)] {
                 let bad = body.replace(tag, &replacement);
-                assert!(validate_key_file(bad.as_bytes(), d, s, k.algorithm(), ph, &filename).is_err(), "{tag}");
+                assert!(validate_key_file(bad.as_bytes(), d, s, k.algorithm(), ph, filename).is_err(), "{tag}");
             }
         }
         for domain in ["", "org", "Example.org", "example.org.", "*.example.org", "https://example.org",
@@ -282,14 +280,15 @@ fn renamed_public_files_recover_identity_but_not_authorization() {
             assert!(inspect_key_file(body.replace(d, domain).as_bytes()).is_err(), "{domain}");
         }
         for selector in ["", "-key1", "_k", "k.1", "Key1", "a/"] {
-            assert!(inspect_key_file(body.replace("s=key1;", &format!("s={selector};")).as_bytes()).is_err());
+            assert!(inspect_key_file(body.replace("key1", selector).as_bytes()).is_err());
         }
     }
     std::fs::remove_dir_all(root).unwrap();
     let p = STANDARD.encode(k.public_key());
-    for bad in [p.clone(), raw.replace(&p, ""), raw.replace("mldsa87", "mldsa65"),
-        raw.replace(&p, &format!("{p}; p={p}")), raw.replace(&p, &format!("{p}=")),
-        txt.replace(ph, &format!("{ph}; ph={ph}")), txt.replace(ph, "; na=1"), txt.replace(ph, &format!("{ph}; na=1; na=1"))] {
+    for bad in [p.clone(), json.replace(&p, ""), json.replace("mldsa87", "mldsa65"), json.replace(&p, &format!("{p}=")),
+        json.replace('}', &format!(",\"ph\":\"{ph}\"}}")), json.replace('}', ",\"na\":\"1\"}"),
+        json.replace('}', ",\"na\":01}"), json.replace('}', ",\"na\":253402300800}"),
+        json.replace('}', ",\"na\":1,\"na\":1}")] {
         assert!(inspect_key_file(bad.as_bytes()).is_err());
     }
 }
@@ -300,7 +299,7 @@ fn filename_boundary_and_publication_conflicts() {
     let ph = key_fingerprint(k.public_key()).unwrap();
     let mut digest = STANDARD.decode(&ph).unwrap();
     let stem = key_file_stem(&ph).unwrap();
-    let filename = format!("{stem}.txt");
+    let filename = format!("{stem}.json");
     let site = "sub.example.org";
     let txt = https_key_file(k.public_key(), site, "key1", None).unwrap();
     let pubkey = public_key_file(k.public_key(), site, "key1").unwrap();
@@ -309,33 +308,31 @@ fn filename_boundary_and_publication_conflicts() {
     let check = |body: &str| validate_key_file(body.as_bytes(), site, "key1", "mldsa87", &ph, &filename);
     assert_eq!(check(&parent), Err(Error::DomainMismatch));
     assert_eq!(check(&alias), Err(Error::SelectorMismatch));
-    assert_eq!(check(&txt.replace("mldsa87", "mldsa65")), Err(Error::KeyAlgorithmMismatch));
+    assert_eq!(check(&https_key_file(&[1; 1952], site, "key1", None).unwrap()), Err(Error::KeyAlgorithmMismatch));
     assert!(check(&txt.replace("mldsa87", "unregistered")).unwrap_err().is_format());
     check_key_publications([txt.as_bytes(), parent.as_bytes(), pubkey.as_bytes()]).unwrap();
     assert!(check_key_publications([txt.as_bytes(), alias.as_bytes()]).is_err());
-    assert!(check_key_publications([pubkey.as_bytes(), alias.as_bytes()]).is_err());
+    let retired = https_key_file(k.public_key(), site, "key1", Some(T)).unwrap();
+    assert!(check_key_publications([txt.as_bytes(), retired.as_bytes()]).is_err());
 
     digest[12] ^= 0x08; // Bit 101 is not in the lookup name.
     let collision = STANDARD.encode(&digest);
     let altered = txt.replace(&ph, &collision);
     assert_eq!(key_file_stem(&collision).unwrap(), stem);
-    assert_eq!(check(&altered), Err(Error::KeyHashMismatch));
+    assert!(check(&altered).unwrap_err().is_format());
+    assert_eq!(validate_key_file(txt.as_bytes(), site, "key1", "mldsa87", &collision, &filename), Err(Error::KeyHashMismatch));
     assert!(check_key_publications([txt.as_bytes(), altered.as_bytes()]).is_err());
     digest[12] ^= 0x18; // Restore bit 101, flip bit 100.
     let changed = STANDARD.encode(&digest);
     assert_ne!(key_file_stem(&changed).unwrap(), stem);
-    let other = inspect_key_file(txt.replace(&ph, &changed).as_bytes()).unwrap();
-    assert_eq!(other.selector, "key1");
-    assert_ne!(other.filename, filename);
+    assert!(inspect_key_file(txt.replace(&ph, &changed).as_bytes()).is_err());
     for bad in [String::new(), ph[..86].to_string(), format!("{}B==", &ph[..85]), ph.replace('+', "-"),
         STANDARD.encode([0u8; 63]), STANDARD.encode([0u8; 65]), format!("{ph}\n")] {
         assert!(key_file_stem(&bad).is_err());
         assert!(https_key_url(site, "key1", &bad).is_err());
         let body = txt.replace(&ph, &bad);
         assert!(check(&body).is_err());
-        if !bad.is_empty() {
-            assert!(inspect_key_file(body.as_bytes()).is_err());
-        }
+        assert!(inspect_key_file(body.as_bytes()).is_err());
     }
 }
 
@@ -365,14 +362,14 @@ fn old_signature_locates_its_own_key_but_cannot_bypass_dns() {
     validate_key_file(file.as_bytes(), domain, selector, &signature.algorithm, &ph, old_url.rsplit('/').next().unwrap()).unwrap();
     let current_txt = dns_txt_record(current.public_key(), None).unwrap();
     assert_eq!(https_record_file(domain, selector, &ph, &current_txt), Err(Error::KeyHashMismatch));
-    assert_eq!(https_record_file(domain, selector, &current_ph, &current_txt).unwrap(), archive[1].1);
+    assert!(matches!(https_record_file(domain, selector, &current_ph, &current_txt), Err(Error::InvalidArgument(_))));
     let report = verify_answers(&sidecar, DnsState::Insecure, &[&current_txt], no_https());
     assert_eq!(statuses(&report), [Status::UnableToVerify]);
     let revoked = revocation_txt_record(None).unwrap();
     let tombstone = https_record_file(domain, selector, &ph, &revoked).unwrap();
-    assert_eq!(tombstone, "v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=\n");
+    assert_eq!(tombstone, "{\"v\":\"SDPP1\",\"d\":\"example.org\",\"s\":\"key1\",\"a\":\"mldsa87\",\"ph\":\"\"}\n");
     let info = inspect_key_file(tombstone.as_bytes()).unwrap();
-    assert_eq!(inspect_key_file(tombstone.strip_suffix('\n').unwrap().as_bytes()).unwrap(), info);
+    assert!(inspect_key_file(tombstone.strip_suffix('\n').unwrap().as_bytes()).is_err());
     assert_eq!((info.domain.as_str(), info.selector.as_str(), info.algorithm.as_str()), (domain, selector, "mldsa87"));
     assert!(info.ph.is_empty() && info.filename.is_empty() && info.url.is_empty());
     assert!(info.not_after.is_none() && info.public_key.is_none());
@@ -442,16 +439,19 @@ fn witness_conflicts_require_well_formed_captures_at_the_exact_url() {
         report.records[0].status
     };
     assert_eq!(check(target.clone(), file.clone()), Status::VerifiedPublicRecord);
-    assert_eq!(check(target.clone(), file.strip_suffix('\n').unwrap().into()), Status::VerifiedPublicRecord);
+    let marker = https_record_file(domain, selector, &ph, &revocation_txt_record(None).unwrap()).unwrap();
     for different in [file.replace(domain, "sub.example.org"), file.replace("key1", "key2"),
-        file.replace("mldsa87", "mldsa65"), file.replace(&ph, ""), file.replace(&ph, &STANDARD.encode([4; 64]))] {
+        https_key_file(&[1; 1952], domain, selector, None).unwrap(), https_key_file(&[2; 2592], domain, selector, None).unwrap(),
+        file.replace("mldsa87", "future-1"), marker.replace("mldsa87", "future-1"), marker,
+        file.replace('}', ",\"na\":0}")] {
         assert_eq!(check(target.clone(), different), Status::UnableToVerify);
     }
-    for malformed in [txt.clone(), file.replace("d=example.org; ", ""), file.replace("key1", "key1; s=key1"),
-        file.replace(&ph, "bad"), file.replace('\n', "\r\n"), file.replace(&ph, "").replace('\n', "\r\n"),
-        "x".repeat(513)] {
+    for malformed in [txt.clone(), file.replace("\"d\":\"example.org\",", ""), file.replace("key1", "key1\",\"s\":\"key1"),
+        file.replace(&ph, "bad"), file.replace('\n', "\r\n"), file.trim_end().into(), file.replace(&ph, ""),
+        file.replace("mldsa87", "mldsa65"), file.replace(&ph, &STANDARD.encode([4; 64])), "x".repeat(4097)] {
         assert_eq!(check(target.clone(), malformed), Status::VerifiedDns);
     }
+    assert_eq!(check(target.replace(".json", ".txt"), file.clone()), Status::VerifiedDns);
     assert_eq!(check(target.replace(domain, "www.example.org"), file), Status::VerifiedDns);
 }
 
@@ -484,7 +484,7 @@ fn archive_window_is_newest_first_and_reports_truncation() {
             if size != 0 { index.resize(size, b' '); }
             let txt = dns_txt_record(signer.public_key(), None).unwrap();
             let body = https_key_file(signer.public_key(), "example.org", "key1", None).unwrap();
-            let marker = body.replace(&ph, "");
+            let marker = https_record_file("example.org", "key1", &ph, &revocation_txt_record(None).unwrap()).unwrap();
             let options = VerifyOptions {
                 sidecar: Some(sidecar.clone()),
                 lookup_provider: Some(Box::new(move |_, _| Ok(Answer { txt: vec![txt.clone()], state: DnsState::Insecure }))),
@@ -496,7 +496,7 @@ fn archive_window_is_newest_first_and_reports_truncation() {
                             assert!(url.ends_with(if id == "ia" { "&limit=-9" } else { "&sort=reverse&limit=9" }));
                             return Ok(index.clone());
                         }
-                        assert_eq!(limit, 512);
+                        assert_eq!(limit, 4096);
                         assert!(size <= 65536);
                         let line = if url.contains("20160110000000id_/") { &marker } else { &body };
                         Ok(line.as_bytes().to_vec())
@@ -577,26 +577,27 @@ fn key_record_outcomes() {
     let (wrong_alg, squeezed) = (txt.replace("a=mldsa87", "a=mldsa65"), txt.replace("; ", ";"));
     let old = format!("v=SDPP1; k=ed25519; p={}", STANDARD.encode([9u8; 32]));
     let (txt, other, revoked, revoked65) = (txt.as_str(), other.as_str(), revoked.as_str(), revoked65.as_str());
-    let body = |line: &str, eol: &str| {
-        let labeled = line.replace("v=SDPP1; ", "v=SDPP1; d=example.org; s=key1; ");
-        Some(Some(format!("{labeled}{eol}").into_bytes()))
-    };
+    let json = https_key_file(k.public_key(), "example.org", "key1", None).unwrap();
+    let other_json = https_key_file(key("mldsa87", 4).public_key(), "example.org", "key1", None).unwrap();
+    let other_alg = https_key_file(key("mldsa65", 4).public_key(), "example.org", "key1", None).unwrap();
+    let cutoff = https_key_file(k.public_key(), "example.org", "key1", Some(1)).unwrap();
+    let body = |eol: &str| Some(Some(json.replace('\n', eol).into_bytes()));
     // HTTPS: `None` = must not be contacted, `Some(None)` = fails, `Some(Some(body))`.
     type Case<'a> = (&'a str, DnsState, Vec<&'a str>, Option<Option<Vec<u8>>>, Status, &'a str);
     let cases: Vec<Case> = vec![
         ("dnssec", Secure, vec![txt], None, VerifiedDnssec, ""),
         ("dnssec beside other TXT", Secure, vec!["v=spf1 -all", txt, "v=SDPP1x"], None, VerifiedDnssec, ""),
-        ("https LF", Insecure, vec![txt], body(txt, "\n"), VerifiedDnsHttps, ""),
-        ("https CRLF", Insecure, vec![txt], body(txt, "\r\n"), VerifiedDnsHttps, ""),
-        ("https without EOL", Insecure, vec![txt], body(txt, ""), VerifiedDnsHttps, ""),
-        ("https two LF", Insecure, vec![txt], body(txt, "\n\n"), UnableToVerify, "HTTPS"),
-        ("https LF then CRLF", Insecure, vec![txt], body(txt, "\n\r\n"), UnableToVerify, "HTTPS"),
-        ("https CR", Insecure, vec![txt], body(txt, "\r"), UnableToVerify, "HTTPS"),
-        ("https trailing space", Insecure, vec![txt], body(txt, " \n"), UnableToVerify, "HTTPS"),
-        ("https other key", Insecure, vec![txt], body(other, "\n"), UnableToVerify, "hash mismatch"),
+        ("https LF", Insecure, vec![txt], body("\n"), VerifiedDnsHttps, ""),
+        ("https CRLF", Insecure, vec![txt], body("\r\n"), UnableToVerify, "HTTPS"),
+        ("https without EOL", Insecure, vec![txt], body(""), UnableToVerify, "HTTPS"),
+        ("https two LF", Insecure, vec![txt], body("\n\n"), UnableToVerify, "HTTPS"),
+        ("https LF then CRLF", Insecure, vec![txt], body("\n\r\n"), UnableToVerify, "HTTPS"),
+        ("https CR", Insecure, vec![txt], body("\r"), UnableToVerify, "HTTPS"),
+        ("https trailing space", Insecure, vec![txt], body(" \n"), UnableToVerify, "HTTPS"),
+        ("https other key", Insecure, vec![txt], Some(Some(other_json.into_bytes())), UnableToVerify, "hash mismatch"),
         ("https DNS line", Insecure, vec![txt], Some(Some(txt.as_bytes().to_vec())), UnableToVerify, "Malformed"),
-        ("https algorithm", Insecure, vec![txt], body(&wrong_alg, "\n"), UnableToVerify, "algorithm mismatch"),
-        ("https cutoff", Insecure, vec![txt], body(&format!("{txt}; na=1"), "\n"), UnableToVerify, "cutoff mismatch"),
+        ("https algorithm", Insecure, vec![txt], Some(Some(other_alg.into_bytes())), UnableToVerify, "algorithm mismatch"),
+        ("https cutoff", Insecure, vec![txt], Some(Some(cutoff.into_bytes())), UnableToVerify, "cutoff mismatch"),
         ("https missing", Insecure, vec![txt], Some(None), UnableToVerify, "HTTPS"),
         ("revoked dnssec", Secure, vec![revoked], None, Revoked, ""),
         ("revoked dnssec, a not compared", Secure, vec![revoked65], None, Revoked, ""),
@@ -1070,21 +1071,19 @@ fn minimal_pdf() -> Vec<u8> {
 }
 
 #[test]
-fn https_key_file_rejects_bare_cr() {
+fn https_key_file_requires_one_lf() {
     let k = key("mldsa65", 21);
     let txt = dns_txt_record(&public_key(&k), None).unwrap();
     let sidecar = sign_detached(CONTENT, "example.org", "key1", &k, &at(T)).unwrap();
 
     let file = https_key_file(k.public_key(), "example.org", "key1", None).unwrap();
     let line = file.strip_suffix('\n').unwrap();
-    for good_body in [line.as_bytes().to_vec(), format!("{line}\n").into_bytes(), format!("{line}\r\n").into_bytes()] {
-        let rep = verify_answers(&sidecar, DnsState::Insecure, &[&txt], https(Some(good_body)));
-        assert_eq!(statuses(&rep), [Status::VerifiedDnsHttps], "{rep:?}");
+    let rep = verify_answers(&sidecar, DnsState::Insecure, &[&txt], https(Some(file.as_bytes().to_vec())));
+    assert_eq!(statuses(&rep), [Status::VerifiedDnsHttps], "{rep:?}");
+    for ending in ["", "\r\n", "\r", "\n\n"] {
+        let rep = verify_answers(&sidecar, DnsState::Insecure, &[&txt], https(Some(format!("{line}{ending}").into_bytes())));
+        assert_eq!(statuses(&rep), [Status::UnableToVerify], "{rep:?}");
     }
-    // Bare CR is rejected.
-    let bad_body = format!("{line}\r").into_bytes();
-    let rep = verify_answers(&sidecar, DnsState::Insecure, &[&txt], https(Some(bad_body)));
-    assert_eq!(statuses(&rep), [Status::UnableToVerify], "{rep:?}");
 }
 
 #[test]
@@ -1327,9 +1326,9 @@ fn key_records_with_a_retirement_cutoff() {
     for na in [0, T, 253_402_300_799] {
         let txt = dns_txt_record(&public, Some(na)).unwrap();
         assert_eq!(txt, format!("{plain}; na={na}"));
-        let labeled = txt.replace("v=SDPP1; ", "v=SDPP1; d=example.org; s=key1; ");
-        assert_eq!(https_key_file(&public, "example.org", "key1", Some(na)).unwrap(), format!("{labeled}\n"));
-        assert_eq!(inspect_key_file(labeled.as_bytes()).unwrap().not_after, Some(na));
+        let json = https_key_file(&public, "example.org", "key1", Some(na)).unwrap();
+        assert!(json.ends_with(&format!(",\"na\":{na}}}\n")));
+        assert_eq!(inspect_key_file(json.as_bytes()).unwrap().not_after, Some(na));
     }
     assert!(matches!(dns_txt_record(&public, Some(253_402_300_800)), Err(Error::InvalidArgument(_))));
     assert!(matches!(https_key_file(&public, "example.org", "key1", Some(u64::MAX)), Err(Error::InvalidArgument(_))));

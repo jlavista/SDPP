@@ -3,7 +3,7 @@ import { expect, test } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { readFileSync } from 'node:fs';
 import stamped from '../fixtures/sdpp-timestamp-example-00.json' with { type: 'json' };
-import assurance from '../fixtures/sdpp-dns-assurance-cases-01.json' with { type: 'json' };
+import assurance from '../fixtures/sdpp-dns-assurance-cases-02.json' with { type: 'json' };
 import trust from '../fixtures/sdpp-timestamp-trust-00.json' with { type: 'json' };
 import {
   clickVerify, content, downloadBytes, keyLineFor, noOverflow, openAdvanced, outcome, recordField, ref, requirePostQuantum,
@@ -626,11 +626,12 @@ test.describe('Reading guides without JavaScript', () => {
     }
     await page.goto('./developers.html');
     for (const [name, file] of [
-      ['Cryptographic test vectors (JSON)', 'sdpp-test-vectors-01.json'],
+      ['Cryptographic test vectors (JSON)', 'sdpp-test-vectors-02.json'],
       ['Negative vectors (JSON)', 'sdpp-negative-vectors-00.json'],
       ['Evidence and retirement vectors (JSON)', 'sdpp-evidence-vectors-00.json'],
-      ['DNS and HTTPS assurance cases (JSON)', 'sdpp-dns-assurance-cases-01.json'],
-      ['Key record witness cases (JSON)', 'sdpp-witness-cases-02.json'],
+      ['DNS and HTTPS assurance cases (JSON)', 'sdpp-dns-assurance-cases-02.json'],
+      ['Key record witness cases (JSON)', 'sdpp-witness-cases-03.json'],
+      ['CLI publication cases (JSON)', 'sdpp-cli-publication-01.json'],
       ['RFC 3161 timestamp example (JSON)', 'sdpp-timestamp-example-00.json'],
       ['Embedded signature test vectors (JSON)', 'sdpp-embedded-vectors-00.json'],
     ]) await checkDownload(name, `fixtures/${file}`);
@@ -641,12 +642,12 @@ test.describe('Reading guides without JavaScript', () => {
     await expect(page.getByRole('heading', { name: 'Signing Input and Protected Content' })).toBeInViewport();
     await expect(page.getByRole('heading', { name: 'Reference Test Vector' })).toBeVisible();
     expect(await noOverflow(page)).toBe(true);
-    await checkDownload('Download the core draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-05.md');
-    await checkDownload('Download the witness draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-witness-04.md');
-    await checkDownload('Witness policy (JSON)', 'trust/witness-policy-2026-12-27.json');
+    await checkDownload('Download the core draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-06.md');
+    await checkDownload('Download the witness draft (IETF Markdown)', 'public/drafts/draft-lavista-sdpp-witness-05.md');
+    await checkDownload('Witness policy (JSON)', 'trust/witness-policy-2026-12-28.json');
     for (const [label, part, revision, anchor] of [
-      ['evidence', 'evidence', '04', 'trust-policy-and-reporting'],
-      ['embedded-bindings', 'embedded', '04', 'html'],
+      ['evidence', 'evidence', '05', 'trust-policy-and-reporting'],
+      ['embedded-bindings', 'embedded', '05', 'html'],
     ]) {
       await checkDownload(`Download the ${label} draft (IETF Markdown)`, `public/drafts/draft-lavista-sdpp-${part}-${revision}.md`);
       const id = `${part}-${anchor}`;

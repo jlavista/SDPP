@@ -279,7 +279,7 @@ public class LiveTests
         var ph = Core.B64(dns.Ph!);
         var body = Sdpp.FetchHttpsKey("sdpp.net", "pq1", ph);
         var file = PublishedKey.Parse(body, PublishedKey.Source.Confirmation);
-        file.Check("sdpp.net", "pq1", dns.Algorithm, ph, Sdpp.KeyFileStem(ph) + ".txt");
+        file.Check("sdpp.net", "pq1", dns.Algorithm, ph, Sdpp.KeyFileStem(ph) + ".json");
         Assert.Equal(dns.NotAfter, file.NotAfter);
         Assert.Equal("secure", Sdpp.LookupKey("sdpp.net", "pq1", "google").State);
     }

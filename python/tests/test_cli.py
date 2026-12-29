@@ -152,12 +152,12 @@ def test_keygen_writes_an_encrypted_key_and_the_files_to_publish(env, monkeypatc
     assert sdpp.key_algorithm(key) == "mldsa87"
     line = sdpp.dns_txt_record(sdpp.public_key(key))
     stem = sdpp.key_file_stem(sdpp.key_fingerprint(key))
-    assert (out_dir / f"{stem}.txt").read_bytes() == sdpp.https_key_file(key, DOMAIN, "k9").encode()
-    assert (out_dir / f"{stem}.pub").read_bytes() == sdpp.public_key_file(key, DOMAIN, "k9").encode()
+    assert (out_dir / f"{stem}.json").read_bytes() == sdpp.https_key_file(key, DOMAIN, "k9").encode()
+    assert {p.name for p in out_dir.iterdir()} == {f"{stem}.json", "k9.pem"}
     for text in ("ML-DSA-87", "k9._sdpp.example.org", f"Value  {line}\n",
                  "Use DNSSEC", "Never reuse a selector", "confirm a matching replay before signing",
                  "sdpp witness status --domain example.org --selector k9",
-                 f"https://example.org/.well-known/sdpp/{stem}.txt", f"https://example.org/.well-known/sdpp/{stem}.pub"):
+                 f"https://example.org/.well-known/sdpp/{stem}.json", "application/json"):
         assert text in out
 
     before = {p.name: p.read_bytes() for p in out_dir.iterdir()}
@@ -188,11 +188,11 @@ def test_keygen_prompts_twice_and_plaintext_needs_a_flag(env, monkeypatch):
     assert code == 0 and "NOT encrypted" in err
     result = json.loads(out)
     assert list(result) == ["algorithm", "domain", "selector", "dns_name", "dns_txt", "https_url", "https_file",
-                            "pub_url", "pub_file", "private_key", "encrypted"]
+                            "private_key", "encrypted"]
     key = sdpp.load_key_file(Path(result["private_key"]).read_bytes()).key
     assert (result["algorithm"], result["encrypted"], sdpp.key_algorithm(key)) == ("mldsa65", False, "mldsa65")
     assert result["dns_txt"] == sdpp.dns_txt_record(key) and result["dns_name"] == "k6._sdpp.example.org"
-    assert Path(result["https_file"]) == env.tmp / "public" / (sdpp.key_file_stem(sdpp.key_fingerprint(key)) + ".txt")
+    assert Path(result["https_file"]) == env.tmp / "public" / (sdpp.key_file_stem(sdpp.key_fingerprint(key)) + ".json")
 
     for args in (["--insecure-plaintext", "--passphrase-env", "X"], ["--alg", "ed25519"], ["--domain", "Bad..org"]):
         base = ["keygen", "--domain", DOMAIN, "--selector", "k5", "--out-dir", env.tmp]
@@ -645,7 +645,7 @@ def test_verify_embedded_and_https_confirmed(env, monkeypatch):
     assert code == 0
     assert out.startswith(f"{env.tmp / 'photo-signed.png'}: signature embedded in the PNG image\n")
     assert ("  Authorized   key record at key1._sdpp.example.org (zone not DNSSEC-signed) and the matching labeled file at "
-            "https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt") in out
+            "https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.json") in out
     assert "  Timestamp    none (the signing time is only the signer's claim)" in out
     monkeypatch.setattr(doh, "fetch_https_key", lambda domain, selector, ph: b"")
     code, out, _ = env.run("verify", env.tmp / "photo-signed.png", "--confirm-publisher")

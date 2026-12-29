@@ -516,12 +516,14 @@ internal static class Doh
     };
 
     internal static byte[] ResponseBytes(HttpResponseMessage response, string? mediaType, int limit, DateTime deadline,
-        CancellationToken ct, string? sizeError = null)
+        CancellationToken ct, string? sizeError = null, int? gzipWireLimit = null)
     {
         var type = response.Content.Headers.ContentType?.MediaType?.Trim().ToLowerInvariant() ?? "";
         var encoding = response.Content.Headers.ContentEncoding.Count == 0 ? "identity" : string.Join(", ", response.Content.Headers.ContentEncoding);
-        if ((int)response.StatusCode != 200 || (mediaType != null && type != mediaType) || encoding != "identity")
+        bool gzip = gzipWireLimit.HasValue && encoding.Equals("gzip", StringComparison.OrdinalIgnoreCase);
+        if ((int)response.StatusCode != 200 || (mediaType != null && type != mediaType) || (!gzip && encoding != "identity"))
             throw new SdppDiscoveryException($"Unexpected response (HTTP {(int)response.StatusCode}; expected {mediaType})");
+        int wireLimit = gzip ? gzipWireLimit.GetValueOrDefault() : limit;
         using var stream = response.Content.ReadAsStream(ct);
         // Every read ends at the deadline: a server that stops sending would otherwise hold a synchronous read forever.
         var remaining = deadline - DateTime.UtcNow;
@@ -531,13 +533,21 @@ internal static class Doh
         int n;
         while ((n = stream.ReadAsync(buffer, timer.Token).AsTask().GetAwaiter().GetResult()) > 0)
         {
-            if (body.Length + n > limit)
+            if (body.Length + n > wireLimit)
                 throw new SdppDiscoveryException(sizeError ?? "Response exceeds size or time limit");
             if (DateTime.UtcNow > deadline)
                 throw new SdppDiscoveryException("Response exceeds size or time limit");
             body.Write(buffer, 0, n);
         }
-        return body.ToArray();
+        if (!gzip) return body.ToArray();
+        body.Position = 0;
+        using var decoded = new System.IO.Compression.GZipStream(body, System.IO.Compression.CompressionMode.Decompress);
+        var bytes = new byte[limit + 1];
+        int count = decoded.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false);
+        // GZipStream can silently return the plaintext from a truncated stream. Require the size trailer too.
+        if (count > limit || body.Length < 18 || B.Le32(body.GetBuffer(), (int)body.Length - 4) != count || DateTime.UtcNow > deadline)
+            throw new SdppDiscoveryException("Invalid, oversized or late gzip replay");
+        return bytes[..count];
     }
 
     private static string HttpErrorText(Exception ex) => ex switch
@@ -700,7 +710,7 @@ internal static class Doh
 
     /// <summary>
     /// Whether a publisher HTTPS key redirect may be followed: status 301, 302, 307 or 308 to
-    /// <c>https://&lt;alternate&gt;/.well-known/sdpp/&lt;hash-stem&gt;.txt</c> on the default port (absent or :443), without
+    /// <c>https://&lt;alternate&gt;/.well-known/sdpp/&lt;hash-stem&gt;.json</c> on the default port (absent or :443), without
     /// userinfo, query or fragment. A relative Location is resolved against the request URL (RFC 3986 section 5.2).
     /// </summary>
     public static bool RedirectAllowed(string domain, string selector, string ph, int status, string? location)
@@ -709,7 +719,7 @@ internal static class Doh
         try
         {
             Core.Owner(domain, selector);
-            return RedirectOk(domain, $"/.well-known/sdpp/{Sdpp.KeyFileStem(ph)}.txt", status, location);
+            return RedirectOk(domain, $"/.well-known/sdpp/{Sdpp.KeyFileStem(ph)}.json", status, location);
         }
         catch (SdppFormatException) { return false; }
     }
@@ -829,7 +839,7 @@ internal static class Doh
 
     /// <summary>
     /// One GET of <c>https://&lt;host&gt;&lt;path&gt;</c> from a public address of the host, without following redirects:
-    /// a 301, 302, 307 or 308 yields its status and Location, anything else must be HTTP 200 text/plain of at most
+    /// a 301, 302, 307 or 308 yields its status and Location, anything else must be HTTP 200 application/json of at most
     /// <paramref name="limit"/> octets. Transport failures are reported as "<paramref name="what"/>: reason".
     /// </summary>
     private static (int Status, string? Location, byte[]? Body) PublisherGet(PublisherNet net, string host, string path, int limit,
@@ -853,7 +863,7 @@ internal static class Doh
                 try
                 {
                     using var req = new HttpRequestMessage(HttpMethod.Get, $"https://{host}{path}");
-                    req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("text/plain"));
+                    req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
                     req.Headers.AcceptEncoding.Add(new StringWithQualityHeaderValue("identity"));
                     using var res = client.Send(req, HttpCompletionOption.ResponseHeadersRead, cts.Token);
                     var status = (int)res.StatusCode;
@@ -862,7 +872,7 @@ internal static class Doh
                         var location = res.Headers.NonValidated.TryGetValues("Location", out var values) ? values.FirstOrDefault() : null;
                         return (status, location ?? "", null);
                     }
-                    return (status, null, ResponseBytes(res, "text/plain", limit, deadline, cts.Token));
+                    return (status, null, ResponseBytes(res, "application/json", limit, deadline, cts.Token));
                 }
                 catch (Exception ex) when (IsConnectFailure(ex) && i < distinct.Count - 1)
                 {
@@ -889,15 +899,15 @@ internal static class Doh
     }
 
     /// <summary>
-    /// GET <c>https://&lt;domain&gt;/.well-known/sdpp/&lt;hash-stem&gt;.txt</c>, following at most one redirect allowed by
-    /// <see cref="RedirectAllowed"/>, and return the body (HTTP 200, text/plain, at most 512 octets).
+    /// GET <c>https://&lt;domain&gt;/.well-known/sdpp/&lt;hash-stem&gt;.json</c>, following at most one redirect allowed by
+    /// <see cref="RedirectAllowed"/>, and return the body (HTTP 200, application/json, at most 4096 octets).
     /// </summary>
     public static byte[] FetchHttpsKey(string domain, string selector, string ph) => FetchHttpsKey(domain, selector, ph, PublisherNet.Real);
 
     internal static byte[] FetchHttpsKey(string domain, string selector, string ph, PublisherNet net)
     {
         Core.Owner(domain, selector);
-        return PublisherFetch(net, domain, $"/.well-known/sdpp/{Sdpp.KeyFileStem(ph)}.txt", Core.MaxHttpsBody, 8,
+        return PublisherFetch(net, domain, $"/.well-known/sdpp/{Sdpp.KeyFileStem(ph)}.json", Core.MaxHttpsBody, 8,
             "Publisher HTTPS key unavailable or invalid");
     }
 

@@ -1,10 +1,14 @@
 package sdpp
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,6 +19,64 @@ import (
 	"testing"
 	"time"
 )
+
+func TestRawWitnessReplay(t *testing.T) {
+	v := vectorByID(t, "mldsa87-detached")
+	zip := func(plain string, extra int) []byte {
+		var buf bytes.Buffer
+		w := gzip.NewWriter(&buf)
+		if extra > 0 {
+			w.Extra = make([]byte, extra)
+		}
+		if _, err := io.WriteString(w, plain); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	compressed := zip(v.HTTPSBody, 0)
+	padding := 8192 - len(compressed) - 2 // gzip extra-field length
+	maxBody := strings.Repeat("a", 4096)
+	old := dohClient
+	t.Cleanup(func() { dohClient = old })
+	for _, c := range []struct {
+		name, coding string
+		wire         []byte
+		decoded      bool
+		want         string
+	}{
+		{"identity", "", []byte(v.HTTPSBody), false, v.HTTPSBody},
+		{"gzip", "gzip", compressed, false, v.HTTPSBody},
+		{"decoded", "gzip", []byte(v.HTTPSBody), true, v.HTTPSBody},
+		{"decoded limit", "gzip", zip(maxBody, 0), false, maxBody},
+		{"decoded too large", "gzip", zip(maxBody+"a", 0), false, ""},
+		{"transparent too large", "", []byte(maxBody + "a"), true, ""},
+		{"wire limit", "GZip", zip(v.HTTPSBody, padding), false, v.HTTPSBody},
+		{"wire too large", "gzip", zip(v.HTTPSBody, padding+1), false, ""},
+		{"truncated", "gzip", compressed[:len(compressed)-1], false, ""},
+		{"stacked", "gzip, gzip", compressed, false, ""},
+		{"unknown", "br", []byte(v.HTTPSBody), false, ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dohClient = &http.Client{CheckRedirect: noRedirect, Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				if req.Header.Get("Accept-Encoding") != "identity" {
+					t.Fatal("did not request an identity replay")
+				}
+				h := http.Header{}
+				if c.coding != "" {
+					h.Set("Content-Encoding", c.coding)
+				}
+				return &http.Response{StatusCode: 200, Header: h, Body: io.NopCloser(bytes.NewReader(c.wire)), Uncompressed: c.decoded}, nil
+			})}
+			got, err := getWitness(t.Context(), "https://web.archive.org/web/20260101000000id_/"+v.HTTPSURL, MaxHTTPSKeyFile, 1767225600)
+			if (err == nil) != (c.want != "") || string(got) != c.want {
+				t.Fatalf("got %d bytes, %v; want %d bytes", len(got), err, len(c.want))
+			}
+		})
+	}
+}
 
 func TestWitnessNewestBoundedIndex(t *testing.T) {
 	v := vectorByID(t, "mldsa87-detached")
@@ -124,20 +186,25 @@ func TestUnavailableTrustedPrimary(t *testing.T) {
 
 func TestWitnessPublisherIdentity(t *testing.T) {
 	v := vectorByID(t, "mldsa87-detached")
+	tombstone := `{"v":"SDPP1","d":"example.org","s":"key1","a":"mldsa87","ph":""}` + "\n"
+	unknown := `{"v":"SDPP1","d":"example.org","s":"key1","a":"other","p":"YWJj","ph":"` + abcPH + `"}` + "\n"
 	for _, c := range []struct {
 		name, body string
 		conflict   bool
 	}{
 		{"other domain", strings.Replace(v.HTTPSBody, v.Domain, "sub.example.org", 1), true},
-		{"other selector", strings.Replace(v.HTTPSBody, "s=key1", "s=key2", 1), true},
-		{"unknown algorithm", strings.Replace(v.HTTPSBody, "a=mldsa87", "a=mldsa99", 1), true},
-		{"unknown algorithm tombstone", "v=SDPP1; d=example.org; s=key1; a=mldsa99; ph=\n", true},
-		{"malformed algorithm", "v=SDPP1; d=example.org; s=key1; a=99; ph=\n", false},
-		{"retired", strings.TrimSuffix(v.HTTPSBody, "\n") + "; na=1", true},
-		{"tombstone", strings.Replace(v.HTTPSBody, v.KeyFingerprintBase64, "", 1), true},
+		{"other selector", strings.Replace(v.HTTPSBody, v.Selector, "key2", 1), true},
+		{"unknown algorithm", unknown, true},
+		{"unknown algorithm bad digest", strings.Replace(unknown, "YWJj", "YWJk", 1), false},
+		{"unknown algorithm empty key", strings.Replace(unknown, "YWJj", "", 1), false},
+		{"unknown algorithm tombstone", strings.Replace(tombstone, "mldsa87", "mldsa99", 1), true},
+		{"malformed algorithm", strings.Replace(tombstone, "mldsa87", "99", 1), false},
+		{"retired", strings.Replace(v.HTTPSBody, `}`, `,"na":1}`, 1), true},
+		{"tombstone", tombstone, true},
+		{"no LF", strings.TrimSuffix(v.HTTPSBody, "\n"), false},
 		{"unlabeled", v.DNSTXT, false},
 		{"CRLF", strings.TrimSuffix(v.HTTPSBody, "\n") + "\r\n", false},
-		{"CRLF tombstone", strings.Replace(v.HTTPSBody, v.KeyFingerprintBase64, "\r", 1), false},
+		{"CRLF tombstone", strings.Replace(tombstone, "\n", "\r\n", 1), false},
 		{"extra tag", v.HTTPSBody + "; d=example.org", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -189,7 +256,7 @@ func TestWitnessCases(t *testing.T) {
 			Arquivo string
 		}
 	}
-	data, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "sdpp-witness-cases-02.json"))
+	data, err := os.ReadFile(filepath.Join("..", "..", "fixtures", "sdpp-witness-cases-03.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -201,11 +268,10 @@ func TestWitnessCases(t *testing.T) {
 			var rows []Witness
 			for _, name := range c.Captures {
 				r := f.Captures[name]
-				line := strings.TrimSuffix(r.Body, "\n")
-				if _, err := InspectKeyFile([]byte(r.Body)); err != nil || r.Status != 200 || r.URL != f.URL {
+				if _, err := parsePublicFile([]byte(r.Body), true); err != nil || r.Status != 200 || r.URL != f.URL {
 					continue
 				}
-				rows = append(rows, Witness{ID: r.ID, Observations: []Observation{{At: r.At, Match: line == f.HTTPSRecord}}})
+				rows = append(rows, Witness{ID: r.ID, Observations: []Observation{{At: r.At, Match: r.Body == f.HTTPSRecord+"\n"}}})
 			}
 			got := assessWitnesses(rows, f.Now, f.Threshold, c.MinWitnesses)
 			if !reflect.DeepEqual(got.OnRecordSince, c.OnRecordSince) || got.Recent != c.Recent || (got.Conflict != nil) != (c.Expected == StatusUnableToVerify) ||
@@ -243,7 +309,7 @@ func TestWitnessCases(t *testing.T) {
 			case "revoked":
 				a.TXT = []string{"v=SDPP1; a=mldsa87; ph="}
 			case "changed":
-				a.TXT = []string{f.Record}
+				a.TXT = []string{v.DNSTXT + "; na=1"}
 			case "indeterminate", "secure":
 				a.State = r
 			}
@@ -258,8 +324,9 @@ func TestWitnessCases(t *testing.T) {
 			t.Errorf("unexpected lookups or success: %+v", report)
 		}
 	}
-	f.Indexes.IA = json.RawMessage(strings.ReplaceAll(string(f.Indexes.IA), f.URL, v.HTTPSURL))
-	f.Indexes.Arquivo = strings.ReplaceAll(f.Indexes.Arquivo, f.URL, v.HTTPSURL)
+	if f.URL != v.HTTPSURL || f.Record != v.DNSTXT || f.HTTPSRecord+"\n" != v.HTTPSBody {
+		t.Fatal("witness fixture does not describe the signed vector")
+	}
 	get := func(_ context.Context, addr string, limit int, at int64) ([]byte, error) {
 		if strings.Contains(addr, "cdx?") {
 			if strings.HasPrefix(addr, "https://arquivo.pt/") {

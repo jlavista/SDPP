@@ -10,7 +10,7 @@ Windows), that works two ways:
 - **As an app.** Double-click it, or run `sdpp` with no arguments. The app opens in its own
   window with three screens: **Verify**, **Sign** and **Keys** (which includes a 4-step Domain
   Setup Wizard that creates your key, shows exact DNS values, checks DNS live, and can save
-  `.well-known/sdpp/` key files directly into your website folder).
+  a `.well-known/sdpp/` JSON key record directly into your website folder).
 - **As a command-line tool.** Run `sdpp help`. The commands follow the same contract as the
   Python `sdpp` CLI, and one reference page, [sdpp.net/cli.html](https://sdpp.net/cli.html),
   documents both: `keygen`, `sign`, `sign-folder`, `verify`, `inspect`, `strip`, `timestamp`,
@@ -23,7 +23,7 @@ Documents and private keys stay on your computer. The network traffic is:
   Publisher confirmation requires a separate opt-in. You can also request the
   signing domain's registration date, from its registry's RDAP service found through IANA
   (`verify --registration`, or **Also check when the domain was registered** in the app);
-- when checking a domain, the publisher's `.txt` and optional `.pub` files and domain registration, in addition to DNS
+- when checking a domain, the publisher's `.json` file for unsigned DNS and domain registration, in addition to DNS
   and any enabled archive checks. The wizard's DNS-only step does not visit the website;
 - when saving a witness copy, the live key record and any public submission you explicitly authorize;
 - when signing, a check that DNS publishes your key, then a DNSSEC lookup and a timestamp request
@@ -154,22 +154,21 @@ To put the CLI on your PATH, copy the binary into a PATH folder, e.g. `/usr/loca
   same folder again reports **Nothing to sign**.
 - **Keys.** **Create a new key** takes a domain, a key selector, the algorithm (**ML-DSA-87**,
   recommended, or **ML-DSA-65**, with smaller signatures) and a passphrase of at least 8
-  characters. Three files are saved in the `sdpp-keys` folder in your home folder:
+  characters. Two files are saved in the `sdpp-keys` folder in your home folder:
   `SELECTOR.pem` (the private key: two lines naming the domain and selector, then the key,
-  encrypted with the passphrase), `STEM.txt` (the labeled key record) and `STEM.pub` (the
-  labeled public key). Existing files and locally used domain/selector pairs are protected
+  encrypted with the passphrase) and `STEM.json` (the public key record).
+  Existing files and locally used domain/selector pairs are protected
   against replacement. Pick a new selector for a new key. The result shows:
   - the DNS TXT record to publish, with copy buttons: its name, `SELECTOR._sdpp.DOMAIN`, and
     its value, `v=SDPP1; a=mldsa87; ph=…` (also in zone-file form);
-  - the labeled line, to serve at `https://DOMAIN/.well-known/sdpp/STEM.txt` for
-    witness captures on unsigned DNS, and the optional public key at
-    `https://DOMAIN/.well-known/sdpp/STEM.pub`;
+  - the JSON file, to serve unchanged at `https://DOMAIN/.well-known/sdpp/STEM.json`
+    for witness captures on unsigned DNS;
   - the revocation record to publish if the key is ever lost or stolen;
   - **Use this key to sign** and **Check domain**.
 
   **Check my domain** looks up a published key live and gives the verdict
   **Ready (DNSSEC)**, **Ready (DNS + public record)**, **Revoked**, **Retired — not ready** or **Not ready**.
-  It shows DNS, witnesses where applicable, the HTTPS line and the public key file.
+  It shows DNS and, where applicable, witnesses and the HTTPS JSON file.
   **Domain age** shows when the domain was registered (over RDAP) and warns if that
   was less than 30 days ago. Age is informational.
 - **Quit** (or closing the window) stops the app. In a browser, it also stops by itself
@@ -178,19 +177,27 @@ To put the CLI on your PATH, copy the binary into a PATH folder, e.g. `/usr/loca
 ## Key record witnesses
 
 **Publishers:** Use DNSSEC if possible. An authenticated TXT record needs no website file or archive.
-With unsigned DNS, check that three independent resolvers agree. Serve the labeled website line as `STEM.txt`
-and confirm a matching dated capture before signing. A fresh match is enough for setup.
+With unsigned DNS, check that three independent resolvers agree. Serve the generated `STEM.json`
+unchanged (HTTP 200 `application/json`, no redirect) and confirm a matching dated capture
+before signing. A fresh match is enough for setup. Earlier `.txt` and `.pub` copies do not
+count and are never fetched. If still served for older readers, update or retire them separately
+when changing the record. To migrate, load the original private key into the wizard to recover
+the public key bytes. DNS alone does not supply them. Preserve any retirement cutoff.
 
 **Readers:** For unsigned DNS, three independent operators must return the same key record. Key record witnesses
 are then checked by default; they see the key URL, address and time, not the file or signature.
 A matching capture in the latest matching run earns `Verified (DNS + public record)`, with a new-key
 warning (`recent`) while the oldest match is less than 30 days old. Without a match the result remains
 `Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
-The newest conflicting capture gives `Unable to verify`; live DNS revocation always wins. DNSSEC
+The newest conflicting valid JSON at the exact URL gives `Unable to verify`, even if it names
+another identity, key, algorithm, cutoff or tombstone. Malformed files and failed retrievals
+do not count. Live DNS revocation always wins. DNSSEC
 skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is link-only.
 Each archive is asked for its newest nine index rows (65,536 bytes maximum). Up to eight distinct,
 non-future HTTP 200 captures of the exact URL are replayed newest first. A witness note flags
 potentially truncated history when the row limit is reached or the byte cap is exceeded.
+Raw archive replays accept identity or gzip (at most 8192 compressed bytes when visible);
+the decoded record must still fit 4096 bytes, including its final LF.
 Matching secure answers from other resolvers cannot replace an unavailable trusted DNSSEC resolver.
 
 Under **Verify > Options**, select services and a minimum of one or two. Uncheck all to disable
@@ -222,8 +229,9 @@ Refresh captures at rotation, retirement and revocation. Never delay revocation 
 Use a new selector for every key or algorithm. Keep a list of used selectors: deletion and revocation
 do not release a selector for reuse. A retirement cutoff (`na`) can be set only once. Revoke by
 emptying `ph=` and omitting `na`; never reactivate a revoked selector.
-Save the original `ph` before revoking. At the original `.txt` URL serve the separate labeled
-revocation line shown by the wizard or `keygen`, then use `witness save --ph ORIGINAL_PH` and
+Save the original `ph` before revoking. At the original `.json` URL serve the JSON
+revocation shown by the wizard or `keygen` (empty `ph`, no `p` or `na`, one final LF),
+then use `witness save --ph ORIGINAL_PH` and
 `witness status --ph ORIGINAL_PH` with the original domain and selector. Both need the full saved
 digest: the tombstone alone cannot locate its URL. Status compares captures to the marker without
 contacting the publisher. A match never restores authorization; DNS revocation needs no capture.
@@ -266,20 +274,24 @@ sdpp help [COMMAND]
 `sdpp help COMMAND` (or `sdpp COMMAND --help`) prints the full help of a command.
 
 - **keygen** creates an ML-DSA-87 key (`--alg mldsa65` for ML-DSA-65, with smaller
-  signatures) and writes three new files, never overwriting one:
+  signatures) and writes two new files, never overwriting one:
   - `NAME.pem`, the private key (PKCS#8), encrypted with a passphrase that is asked for twice
     (`--insecure-plaintext` writes it unencrypted, which is not recommended). It starts with the
     lines `SDPP-Domain: DOMAIN` and `SDPP-Selector: NAME` and an empty line, so `sign` and
     `sign-folder` never ask for them;
-  - `STEM.txt`, `v=SDPP1; d=DOMAIN; s=NAME; a=<alg>; ph=<fingerprint>` plus LF;
-  - `STEM.pub`, `v=SDPP1; d=DOMAIN; s=NAME; a=<alg>; p=<Base64 public key>` plus LF (optional).
+  - `STEM.json`, the canonical public key record. It contains `v`, `d`, `s`, `a`, `p` and `ph`
+    in that order, followed by the optional retirement cutoff `na` as an integer.
+    Keep the exact ASCII bytes with one terminal LF, no other whitespace or escapes.
+    Do not pretty-print, sign or otherwise rewrite the downloaded record.
 
   Publish the printed DNS line `v=SDPP1; a=<alg>; ph=<fingerprint>` at `NAME._sdpp.DOMAIN`.
-  Keep any `; na=<cutoff>` identical in DNS and `.txt`. The fingerprint is padded Base64 of SHA-512
+  Keep any `; na=<cutoff>` identical in DNS and JSON (`,"na":<cutoff>` before `}`).
+  `p` is the standard padded Base64 public key. The fingerprint is padded Base64 of SHA-512
   over the raw 1952 ML-DSA-65 or 2592 ML-DSA-87 public-key bytes, excluding all labels and wrappers.
   `STEM` uses the first 20 lowercase RFC 4648 Base32 symbols of that same digest, grouped in fours.
   The same key has the same stem across domains; never reuse another identity's file or overwrite a conflict.
-  `--out-dir` chooses the folder (default: the current one).
+  `--out-dir` chooses the folder (default: the current one). `--json` reports `https_url`,
+  `https_file` and `https_revocation` for the single public file; there are no `pub_*` fields.
 - **sign** signs with the domain, selector and algorithm of the key file `KEY`. Before asking for
   the passphrase it prints `Signing as NAME._sdpp.DOMAIN` on stderr. Unless DNS is off, it then
   compares the key with the published record and signs nothing if DNS has another key or
@@ -344,11 +356,10 @@ sdpp help [COMMAND]
   source, number of timestamps), and checks each signature offline against its enclosed key.
   It makes no network requests, so it does *not* show whether the domain authorized the key;
   `verify` does.
-- **inspect-key** reads either public file offline even after renaming, reporting the declared
-  identity, full fingerprint, original filename and URL. A labeled empty `ph=` identifies a
+- **inspect-key** reads the public JSON file offline even after renaming, reporting the declared
+  identity, full fingerprint, original filename and URL. An empty `ph` identifies a
   revocation file; the original filename and URL are unknown without the prior fingerprint.
-  Inspection and archives accept one LF or no terminator. Only direct HTTPS confirmation
-  accepts CRLF. **lookup-key** explicitly contacts the
+  All readers require one final LF, never CRLF. **lookup-key** explicitly contacts the
   named publisher without consulting SDPP DNS. Give the domain, selector and original `ph`, or
   use `--record FILE` alone. The latter requires exactly one signature, checks it offline and,
   for embedded files, checks the content digest before contacting the declared domain. A sidecar
@@ -366,15 +377,14 @@ sdpp help [COMMAND]
     a trusted RFC 3161 timestamp whose upper bound is at or before the cutoff. JSON exposes
     `not_after` (Unix seconds or null), `retired` and, for a cutoff, `retirement_warning`;
   - for a proven unsigned delegation, three independent resolvers must agree, a dated witness
-    replay must match, and `https://DOMAIN/.well-known/sdpp/STEM.txt`
-    must return HTTP 200, `text/plain`, at most 512 bytes, with the labeled line, no redirect
-    and at most one final LF. `Access-Control-Allow-Origin: *` on the live file enables direct
-    browser diagnostics, not archive replay;
-  - the optional `https://DOMAIN/.well-known/sdpp/STEM.pub`, at most 4096 bytes, whose identity,
-    algorithm and decoded public key's full SHA-512 must match DNS (a missing file is only a warning).
+    replay must match, and `https://DOMAIN/.well-known/sdpp/STEM.json` must return HTTP 200,
+    `application/json` (parameters allowed), at most 4096 bytes including exactly one final LF,
+    and no redirect. The identity, algorithm, full SHA-512 of the decoded key and cutoff must
+    match DNS. `Access-Control-Allow-Origin: *` on the live file enables direct browser
+    diagnostics, not archive replay. The JSON report contains a single `https` finding.
 
   Use `--no-witness` to skip Internet Archive and Arquivo.pt. That leaves unsigned DNS setup
-  unconfirmed. This diagnostic still contacts the website and registry. To skip the website, use
+  unconfirmed. This diagnostic still contacts the website for unsigned DNS and checks registration. To skip the website, use
   `witness status`. In the setup wizard Step 3 checks DNS only. Step 4 and **Check an existing
   domain** each have a separate switch for public-record lookups.
 
@@ -403,8 +413,8 @@ sdpp help [COMMAND]
 Example:
 
 ```sh
-sdpp keygen --domain example.org --selector press1    # writes press1.pem and two hash-named public files
-# Publish the DNS value at press1._sdpp.example.org and serve the labeled files at the printed URLs.
+sdpp keygen --domain example.org --selector press1    # writes press1.pem and one hash-named JSON file
+# Publish the DNS value at press1._sdpp.example.org. For unsigned DNS, serve and archive the JSON file.
 sdpp check-domain example.org press1
 sdpp sign report.pdf --embed --key press1.pem
 sdpp verify report-signed.pdf
@@ -448,9 +458,8 @@ The results depend on the key records that `sdpp.net` publishes at the time.
     operators (Cloudflare, Google, Quad9 and DNS.SB);
   - Internet Archive and Arquivo.pt for unsigned keys unless disabled, or on `witness status`;
     public submissions only with confirmation, including Perma.cc when configured;
-  - the publisher's files under `https://DOMAIN/.well-known/sdpp/`: the key line (`.txt`)
-    on opt-in confirmation, `witness save` or unsigned domain diagnostics, the public key (`.pub`) when
-    checking a domain;
+  - the publisher's `https://DOMAIN/.well-known/sdpp/STEM.json` on opt-in confirmation,
+    `lookup-key`, `witness save` or unsigned domain diagnostics;
   - for the domain age, when checking a domain or verifying with the registration option:
     IANA's RDAP bootstrap registry (`https://data.iana.org/rdap/dns.json`) and the RDAP service
     of the domain's registry, which learns the registrable domain name;
@@ -522,17 +531,17 @@ node e2e/desktop.e2e.mjs [path/to/sdpp]   # Playwright run of the real binary (n
 The unit tests run offline: timestamp authorities, DNS answers, publisher web servers,
 Archive.org, Perma.cc and RDAP are mocked. They use the shared
 fixtures in [`fixtures`](../../fixtures):
-`sdpp-cli-publication-00.json` checks offline inspection and simulated witness save output and exit codes;
-the DNS assurance and redirect cases (`sdpp-dns-assurance-cases-01.json`) and the negative and
+`sdpp-cli-publication-01.json` checks offline inspection and simulated witness save output and exit codes;
+the DNS assurance and redirect cases (`sdpp-dns-assurance-cases-02.json`) and the negative and
 boundary cases (`sdpp-negative-vectors-00.json`) run through `sdpp verify --json` and the
-`check-domain` redirect rule, and `sdpp-test-vectors-01.json`, `sdpp-embedded-vectors-00.json`
+`check-domain` no-redirect rule, and `sdpp-test-vectors-02.json`, `sdpp-embedded-vectors-00.json`
 and `fixtures/embedded/` supply signed and unsigned sample files.
 
 The end-to-end script starts `sdpp app --no-browser --no-native-dialogs` with a throwaway home
 folder and walks through these steps:
 
 1. Check that a request without the per-launch token is refused.
-2. Generate an ML-DSA-87 key (three files).
+2. Generate an ML-DSA-87 key (two files), export and inspect the JSON record.
 3. Check the new key's domain (the key is not published, so Not ready), then exercise the
    witness submission controls against a mock, without publishing.
 4. Sign a PDF (embedded, one file), check that the Sign screen names the key's signer and asks

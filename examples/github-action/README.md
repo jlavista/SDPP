@@ -10,13 +10,13 @@ The `SDPP_KEY_PEM` secret is a key file made by `sdpp keygen`. Its first two lin
 
 Before enabling signing, publish the TXT value printed by `sdpp keygen`. DNSSEC is recommended and needs no
 website copy or witness. With unsigned DNS, check that three independent resolvers agree, serve the generated
-`.txt` file without renaming it and [confirm a matching archive capture](https://sdpp.net/publishers.html#witnesses).
+`.json` file unchanged as `application/json` and [confirm a matching archive capture](https://sdpp.net/publishers.html#witnesses).
 
-| DNS TXT at `key1._sdpp.your-domain.example` | HTTPS `/.well-known/sdpp/<stem>.txt` |
+| DNS TXT at `key1._sdpp.your-domain.example` | HTTPS `/.well-known/sdpp/<stem>.json` |
 |---|---|
-| `v=SDPP1; a=mldsa87; ph=<fingerprint>` | `v=SDPP1; d=your-domain.example; s=key1; a=mldsa87; ph=<fingerprint>` |
+| `v=SDPP1; a=mldsa87; ph=<fingerprint>` | `{"v":"SDPP1","d":"your-domain.example","s":"key1","a":"mldsa87","p":"<public key>","ph":"<fingerprint>"}` |
 
-Only the website file adds `d` and `s`. The algorithm, full fingerprint and any `; na=<cutoff>` must match DNS.
+Only the website file contains `d`, `s` and the full public key `p`. Check SHA-512 of the decoded key and match the algorithm, full fingerprint and any retirement cutoff to DNS.
 
 The signing workflow asks Cloudflare for the selector and, for DNSSEC, asks Certum to timestamp
 the signature and authenticated key record together. The timestamp request contains a hash and

@@ -713,16 +713,6 @@ func keyRecordFromTXT(txt []string) (*keyRecord, error) {
 	return k, nil
 }
 
-// httpsLineMatches reports whether a publisher HTTPS body is exactly the labeled record line,
-// optionally followed by one LF or CRLF, within the size limit.
-func httpsLineMatches(body []byte, line string) bool {
-	if len(body) > MaxHTTPSKeyFile {
-		return false
-	}
-	s := string(body)
-	return s == line || s == line+"\n" || s == line+"\r\n"
-}
-
 // ParseSidecar splits strict detached framing: 1 to 16 printable-ASCII lines, each at most 131072
 // octets and terminated by LF, at most 1048576 octets in total. It returns the lines without LF.
 func ParseSidecar(sidecar []byte) ([]string, error) {
@@ -1215,5 +1205,5 @@ func (v *verifier) authorize(record *Record, lk *lookup, report *Report, result 
 	if lk.fetchErr != nil {
 		return StatusUnableToVerify, "Publisher HTTPS key file unavailable or inconsistent: " + lk.fetchErr.Error(), notAfter
 	}
-	return StatusVerifiedDNSHTTPS, "Enclosed key matches the DNS key record and the labeled publisher HTTPS file", notAfter
+	return StatusVerifiedDNSHTTPS, "Enclosed key matches the DNS key record and the publisher HTTPS JSON file", notAfter
 }

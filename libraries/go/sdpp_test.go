@@ -127,7 +127,7 @@ func checkReport(t *testing.T, report *Report, err error, expect []string, reaso
 	}
 }
 
-// --- sdpp-test-vectors-01.json ---
+// --- sdpp-test-vectors-02.json ---
 
 type fixtureVector struct {
 	ID                   string  `json:"id"`
@@ -142,8 +142,6 @@ type fixtureVector struct {
 	DNSTXT               string  `json:"dns_txt"`
 	HTTPSURL             string  `json:"https_url"`
 	HTTPSBody            string  `json:"https_body"`
-	PubURL               string  `json:"pub_url"`
-	PubBody              string  `json:"pub_body"`
 	Binding              string  `json:"binding"`
 	Time                 int64   `json:"time"`
 	Source               *string `json:"source"`
@@ -176,7 +174,7 @@ type testVectorsFixture struct {
 func loadTestVectors(t *testing.T) *testVectorsFixture {
 	t.Helper()
 	var f testVectorsFixture
-	readFixture(t, "sdpp-test-vectors-01.json", &f)
+	readFixture(t, "sdpp-test-vectors-02.json", &f)
 	return &f
 }
 
@@ -244,10 +242,8 @@ func TestFixtureTestVectors(t *testing.T) {
 			text["https_url"] = [2]string{u, v.HTTPSURL}
 			body, _ := HTTPSKeyFile(pk, v.Domain, v.Selector)
 			text["https_body"] = [2]string{body, v.HTTPSBody}
-			u, _ = PublicKeyURL(v.Domain, v.Selector, v.KeyFingerprintBase64)
-			text["pub_url"] = [2]string{u, v.PubURL}
-			body, _ = PublicKeyFile(pk, v.Domain, v.Selector)
-			text["pub_body"] = [2]string{body, v.PubBody}
+			body, _ = HTTPSRecordFile(v.Domain, v.Selector, fp, txt, pk)
+			text["https_record"] = [2]string{body, v.HTTPSBody}
 			content := mustHex(t, v.ContentHex)
 			digest := sha512.Sum512(content)
 			text["content_hash_base64"] = [2]string{b64(digest[:]), v.ContentHashBase64}
@@ -462,7 +458,7 @@ func TestFixtureNegativeVectors(t *testing.T) {
 	}
 }
 
-// --- sdpp-dns-assurance-cases-01.json ---
+// --- sdpp-dns-assurance-cases-02.json ---
 
 type dnsFixture struct {
 	fixtureHeader
@@ -496,7 +492,7 @@ type dnsFixture struct {
 
 func TestFixtureDNSAssurance(t *testing.T) {
 	var f dnsFixture
-	readFixture(t, "sdpp-dns-assurance-cases-01.json", &f)
+	readFixture(t, "sdpp-dns-assurance-cases-02.json", &f)
 	v := vectorByID(t, "mldsa87-detached")
 	if f.Vector != v.ID || f.DNSOwner != v.DNSOwner {
 		t.Fatalf("vector %s, owner %s", f.Vector, f.DNSOwner)

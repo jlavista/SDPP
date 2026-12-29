@@ -1,4 +1,4 @@
-import { algorithmLabel, httpsKeyUrl, httpsRecordLine, keyRecordLine, parseKeyRecord, type KeyRecord } from './core';
+import { algorithmLabel, httpsKeyUrl, keyRecordLine, parseKeyRecord, type KeyRecord } from './core';
 import { el, element } from './dom';
 import { displayDomain, signerName } from './results';
 import { bindingLabel, detect, preferSidecar } from './embed';
@@ -210,8 +210,8 @@ export function wireSimpleSigner() {
     details.append(summary, pre);
     const caveat = para('verdict-caveat', 'Verifiers will only show "Verified" once ', code(`${selector}._sdpp.${domain}`),
       ' publishes the key record ', code(record.line),
-      '. Use DNSSEC if possible. For unsigned DNS, confirm a witness capture of ',
-      code(httpsRecordLine(domain, selector, record.line)), ' at ', code(httpsKeyUrl(domain, selector, record.fingerprint)), '. ',
+      '. Use DNSSEC if possible. For unsigned DNS, confirm a witness capture of the public key JSON at ',
+      code(httpsKeyUrl(domain, selector, record.fingerprint)), '. ',
       linkTo(`./check-domain.html?domain=${encodeURIComponent(domain)}&selector=${encodeURIComponent(selector)}`, 'Check your domain setup'), '.');
     const stamp = para('verdict-reason', notice);
     if (!archived) stamp.append(' To add evidence later, run ',

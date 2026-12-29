@@ -57,8 +57,9 @@ final class SDPP_REST {
 
         $domain = SDPP_Validator::normalize_domain((string) ($params['domain'] ?? ''));
         $selector = trim((string) ($params['selector'] ?? ''));
-        $txt = (string) ($params['txt'] ?? '');
-        $pub = (string) ($params['pub'] ?? '');
+        if (!is_string($params['json'] ?? null) || isset($params['txt']) || isset($params['pub'])) {
+            return new WP_Error('sdpp_bad_record', 'Supply one complete publisher JSON record.', ['status' => 400]);
+        }
         $set_active = !isset($params['set_active']) || (bool) $params['set_active'];
 
         if (!SDPP_Validator::is_valid_domain($domain)) {
@@ -72,7 +73,7 @@ final class SDPP_REST {
             return new WP_Error('sdpp_settings', 'Cannot preserve stored selectors.', ['status' => 409]);
         }
         try {
-            $settings['selectors'] = SdppPublication::merge($settings['selectors'], $domain, $selector, $txt, $pub);
+            $settings['selectors'] = SdppPublication::merge($settings['selectors'], $domain, $selector, $params['json']);
         } catch (InvalidArgumentException $e) {
             return new WP_Error('sdpp_publication', $e->getMessage(), ['status' => 409]);
         }
@@ -80,7 +81,7 @@ final class SDPP_REST {
         $settings['selectors'][$selector]['updated_at'] = gmdate('c');
         $entry = $settings['selectors'][$selector];
         $base = 'https://' . $domain . '/.well-known/sdpp/' . SdppPublication::stem($entry['ph']);
-        $dns = SdppPublication::read($entry['txt'], 'txt', $domain, $selector)['dns'];
+        $dns = SdppPublication::dns($settings['selectors'], $domain, $selector);
         if (!SDPP_Validator::is_active_key_record($dns)) {
             if ($settings['active_selector'] === $selector) {
                 $settings['active_selector'] = '';
@@ -100,8 +101,7 @@ final class SDPP_REST {
             'active_selector' => $settings['active_selector'],
             'dns_txt'         => $dns,
             'ph'              => $entry['ph'],
-            'https_txt_url'   => $base . '.txt',
-            'https_pub_url'   => $entry['pub'] !== '' ? $base . '.pub' : '',
+            'https_url'       => $base . '.json',
         ], 200);
     }
 
@@ -112,7 +112,7 @@ final class SDPP_REST {
         }
         $settings = SDPP_Validator::get_settings();
         if (isset($settings['selectors'][$selector])) {
-            return new WP_Error('sdpp_permanent_binding', 'Cannot delete a published selector. Revoke it in DNS and publish a labeled ph= tombstone at its existing URL.', ['status' => 409]);
+            return new WP_Error('sdpp_permanent_binding', 'Cannot delete a published selector. Revoke it in DNS and publish a JSON tombstone with empty ph at its existing URL.', ['status' => 409]);
         }
         return new WP_REST_Response(['ok' => true], 200);
     }

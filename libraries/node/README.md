@@ -5,7 +5,7 @@
 Sign files with your domain's post-quantum ML-DSA key (FIPS 204: ML-DSA-87 by default, ML-DSA-65 also supported)
 and verify signed files through DNS (DNSSEC, or three agreeing operators with witnesses enabled by default), with optional RFC 3161 trusted
 timestamps. Every hash is SHA-512. This package implements the common SDPP library API (`libraries/API.md`, version
-0.4.0-preview.9, for draft-lavista-sdpp-05). It has the same functions and behavior as the Go reference and the Python, Rust, C#
+0.4.0-preview.9, for draft-lavista-sdpp-06). It has the same functions and behavior as the Go reference and the Python, Rust, C#
 and Java libraries, with names in camelCase.
 
 - ESM only, Node.js 24 or later, no runtime dependencies. The protocol code is the site's browser verifier in
@@ -51,10 +51,9 @@ const key = sdpp.generateKey();
 await writeFile('key1.pem', await sdpp.exportPrivateKey(key, 'example.com', 'key1', process.env.SDPP_PASSPHRASE), { mode: 0o600, flag: 'wx' });
 console.log(`${sdpp.dnsName('example.com', 'key1')}. TXT "${sdpp.dnsTxtRecord(key)}"`);
 // → key1._sdpp.example.com. TXT "v=SDPP1; a=mldsa87; ph=<Base64 SHA-512 of the public key>"
-// Publish only the two public files under /.well-known/sdpp/. Confirm a capture for unsigned DNS.
+// Publish only this JSON file under /.well-known/sdpp/. Confirm a capture for unsigned DNS.
 const stem = sdpp.keyFileStem(sdpp.keyFingerprint(key));
-await writeFile(`${stem}.txt`, sdpp.httpsKeyFile(key, 'example.com', 'key1'), { flag: 'wx' });
-await writeFile(`${stem}.pub`, sdpp.publicKeyFile(key, 'example.com', 'key1'), { flag: 'wx' });
+await writeFile(`${stem}.json`, sdpp.httpsKeyFile(key, 'example.com', 'key1'), { flag: 'wx' });
 
 // 2. Sign (offline). Embeds in supported formats, otherwise returns a detached sidecar.
 const signer = await sdpp.loadPrivateKey(await readFile('key1.pem'), process.env.SDPP_PASSPHRASE);
@@ -128,16 +127,16 @@ public key also accept the raw public key bytes.
 | `dnsTxtRecord(key \| publicKey, notAfter?): string` | `v=SDPP1; a=<algorithm>; ph=<fingerprint>[; na=<notAfter>]`: the TXT record to publish. `notAfter` (Unix seconds, 0 to 253402300799; a `FormatError` otherwise) is the key's retirement cutoff: a record it signs then verifies only with a trusted RFC 3161 time no later than the cutoff. |
 | `revocationTxtRecord(algorithm = 'mldsa87'): string` | `v=SDPP1; a=mldsa87; ph=`. Publish in DNS immediately; refresh any website copy and captures. |
 | `keyFileStem(ph): string` | First 100 bits of the raw SHA-512 digest encoded as lowercase Base32 in five groups of four. |
-| `httpsKeyUrl(domain, selector, ph): string` | `https://<domain>/.well-known/sdpp/<stem>.txt` |
-| `httpsKeyFile(key \| publicKey, domain, selector, notAfter?): string` | Labeled `v,d,s,a,ph[,na]` record plus LF. |
-| `revocationKeyFile(domain, selector, algorithm?): string` | Labeled empty-`ph` tombstone. Keep the original digest for the URL. |
-| `publicKeyUrl(domain, selector, ph): string` | `https://<domain>/.well-known/sdpp/<stem>.pub` |
-| `publicKeyFile(key \| publicKey, domain, selector): string` | Labeled `v,d,s,a,p` record plus LF, for audits only. |
+| `httpsKeyUrl(domain, selector, ph): string` | `https://<domain>/.well-known/sdpp/<stem>.json` |
+| `httpsKeyFile(key \| publicKey, domain, selector, notAfter?): string` | Canonical JSON with `v,d,s,a,p,ph[,na]` in that order and one final LF. |
+| `revocationKeyFile(domain, selector, algorithm?): string` | JSON with empty `ph`, no `p` or `na`, and one final LF. Keep the original digest for the URL. |
 | `inspectPublicFile(bytes, expected?)` | Recover the declared identity, fingerprint and URL offline. Optional expected `domain`, `selector`, `algorithm`, `fingerprint` and publication `filename` check the complete binding. A revocation has no recoverable URL or filename. Never authorizes a key. |
 | `checkKeyPublications(files)` | Check existing and proposed active file bytes together before writing. Rejects conflicting identities, selector reuse and conflicting retirement cutoffs. Use exclusive writes as well. |
 
-To rotate, create a new key under a new selector and keep the old key record published for as long as files signed
-with it should verify.
+Serve the bytes unchanged (HTTP 200, `application/json`, no redirects). The public key must hash to the full
+DNS fingerprint. To rotate, create a new key under a new selector and keep the old key record published for as
+long as files signed with it should verify. Update or retire legacy files on lifecycle changes; they do not count
+as evidence at the JSON URL. Never replace this file with an embedded signed copy.
 
 For a historical check use the original signature's `domain`, `selector`, `algorithm` and
 `keyFingerprint` from the verification result, not a replacement DNS record. The fingerprint
@@ -146,7 +145,7 @@ publisher with permission. This diagnostic does not establish past or current au
 
 ```js
 const { domain, selector, algorithm, keyFingerprint: fingerprint } = record;
-const filename = `${sdpp.keyFileStem(fingerprint)}.txt`;
+const filename = `${sdpp.keyFileStem(fingerprint)}.json`;
 const body = await sdpp.fetchHttpsKey(domain, selector, fingerprint);
 const info = sdpp.inspectPublicFile(body, { domain, selector, algorithm, fingerprint, filename });
 ```
@@ -190,25 +189,29 @@ warning (`recent`) while the oldest match is less than 30 days old. Without a ma
 `Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
 The newest conflicting capture gives `Unable to verify`; live DNS revocation always wins. DNSSEC
 skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is link-only.
+Raw replays require HTTP 200 and `application/json`. Fetch decodes gzip transparently; the client bounds
+the advertised wire length to 8192 octets when visible and the decoded record to 4096 octets including LF.
 
 `witnesses: []` disables lookups. Set `minWitnesses: 2` to require both archives for the stronger label. Use `lookupProvider` for per-operator tests, `witnessGet` for recorded replies and `witnessPointers` for signing. Results expose `witnesses`, `onRecordSince`, `recent`, `firstSeen`, `threshold`, `minWitnesses` and `conflict`.
 Up to four unsigned `wit=id:locator` fields fit within the eight-field evidence limit.
 Unknown IDs are preserved but not contacted. The observation dates are not proof of signing time.
-The synthetic `sdpp-witness-cases-02.json` fixture exercises this policy offline.
+The synthetic `sdpp-witness-cases-03.json` fixture exercises this policy offline.
+Verifying a separately signed witness copy authenticates the witness signature, not current publisher
+authorization or the time of retrieval. The pilot does not count as an independent archive.
 
 | Signature | Description |
 |---|---|
 | `verifyOffline(data, { sidecar?, filename? }): Promise<OfflineResult[]>` | Checks digests and ML-DSA signatures with the enclosed keys, offline. Says nothing about domain authorization. |
 | `verify(data, { sidecar?, filename?, resolver = 'cloudflare', localDnssec?, tsaRoots?, algorithms?, lookupTxt?, lookupProvider?, witnesses?, minWitnesses?, threshold?, witnessGet?, fetchHttpsKey? }): Promise<Report>` | The draft's full procedure: the sidecar if given, otherwise the embedded signature, otherwise `Unsigned`. `tsaRoots` is `'public'`, a PEM bundle or `loadTsaRoots` output (absent or `null` skips timestamps). `algorithms` is the local policy (default both). `lookupTxt(name) → Answer` replaces DNS discovery; `fetchHttpsKey(domain, selector, ph) → bytes or text` opts into publisher confirmation. |
 | `lookupKey(domain, selector, { resolver? }): Promise<Answer>` | DNS-over-HTTPS TXT lookup with its DNSSEC state (`secure`, `insecure` or `indeterminate`). |
-| `fetchHttpsKey(domain, selector, ph): Promise<Uint8Array>` | The body at `httpsKeyUrl`: HTTPS only, public destinations only, at most 512 octets, HTTP 200 and `text/plain`, at most one redirect allowed by `redirectAllowed`. |
+| `fetchHttpsKey(domain, selector, ph): Promise<Uint8Array>` | The body at `httpsKeyUrl`: HTTPS only, public destinations only, at most 4096 octets, HTTP 200 and `application/json`, at most one redirect allowed by `redirectAllowed`. |
 | `redirectAllowed(domain, selector, ph, status, location): boolean` | Whether a redirect may be followed: 301, 302, 307 or 308 to the same path on the alternate host (`www.<domain>`, or the domain without its leading `www.`), HTTPS on the default port, no userinfo, query or fragment. |
 | `isVerified(report): boolean` | True when the report has at least one record and every record has one of the four `Verified` statuses. |
 
 How a record's key is authorized: exactly one TXT record at `dnsName(d, s)` must begin with `v=SDPP1` and match
 `v=SDPP1; a=<the record's algorithm>; ph=<SHA-512 of the record's key>`. With a DNSSEC-secure answer the record is
 `Verified (DNSSEC)`. A consented HTTPS check after three matching answers must return the exact
-labeled record with at most one LF or CRLF for `Verified (DNS + HTTPS)`. An empty `ph=` in classified DNS
+JSON record with exactly one LF for `Verified (DNS + HTTPS)`. An empty `ph=` in classified DNS
 is `Revoked` without any website request. A record whose algorithm
 is unknown or refused by `algorithms` is `Unable to verify` without any lookup. At most 16 distinct owner names are
 looked up per file.

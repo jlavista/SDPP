@@ -2,7 +2,7 @@ import { expect, test, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
-import { keyFileStem, parseHttpsRecord, parsePublicKeyLine } from '../web/core';
+import { keyFileStem, parseHttpsRecord } from '../web/core';
 
 async function downloadFile(page: Page, name: string) {
   const pending = page.waitForEvent('download');
@@ -22,11 +22,9 @@ x = json.load(sys.stdin)
 key = sdpp.load_key_file(base64.b64decode(x['pem']))
 assert (key.domain, key.selector) == ('publisher.example', 'demo1'), key
 pub = sdpp.public_key(key.key)
-prefix = 'v=SDPP1; d=publisher.example; s=demo1; a=mldsa87; '
-assert prefix + 'p=' + base64.b64encode(pub).decode('ascii') + '\\n' == x['pub'], 'Public key differs from the private key'
 line = sdpp.dns_txt_record(pub)
 digest = sdpp.key_fingerprint(pub)
-assert prefix + 'ph=' + digest + '\\n' == x['txt'], 'Website file differs from the key record'
+assert sdpp.https_key_file(pub, key.domain, key.selector) == x['body'], 'Website JSON differs from the key record'
 lookups = []
 def lookup(name, provider):
     assert name.rstrip('.') == 'demo1._sdpp.publisher.example', name
@@ -34,7 +32,7 @@ def lookup(name, provider):
     return {'txt': [line], 'state': 'insecure'}
 def fetch(domain, selector, ph):
     assert (domain, selector, ph) == ('publisher.example', 'demo1', digest), (domain, selector, ph)
-    return x['txt'].encode('ascii')
+    return x['body'].encode('ascii')
 report = sdpp.verify(base64.b64decode(x['content']), sidecar=base64.b64decode(x['sidecar']), lookup_provider=lookup,
                      witnesses=(), fetch_https_key=fetch)
 assert len(report.records) == 1, report
@@ -58,19 +56,13 @@ test('unsigned workshop signs exact text, checks edits offline, and exports an i
   await makeKeys.click();
   await expect(page.locator('#files-ready')).toBeVisible();
   const line = await page.locator('#record-value').innerText();
-  const { fingerprint: ph } = parseHttpsRecord(line)!;
+  const { fingerprint: ph, publicKey } = parseHttpsRecord(line)!;
   const stem = keyFileStem(ph);
-  const txt = (await downloadFile(page, `${stem}.txt`)).toString('utf8');
-  const pub = (await downloadFile(page, `${stem}.pub`)).toString('utf8');
+  const body = (await downloadFile(page, `${stem}.json`)).toString('utf8');
   const pem = await downloadFile(page, 'demo1.pem');
-  const prefix = 'v=SDPP1; d=publisher.example; s=demo1; a=mldsa87; ';
-  expect(txt).toBe(`${prefix}ph=${ph}\n`);
-  const key = parsePublicKeyLine(pub.replace(/\n$/, ''));
-  expect(key.publicKey).toHaveLength(2592);
-  expect(key.fingerprint).toBe(ph);
-  expect(pub).toBe(`${prefix}p=${Buffer.from(key.publicKey).toString('base64')}\n`);
+  expect(publicKey).toHaveLength(2592);
+  expect(body).toBe(`${line}\n`);
   expect(pem.toString('ascii')).toMatch(/^SDPP-Domain: publisher\.example\nSDPP-Selector: demo1\n\n-----BEGIN PRIVATE KEY-----\n/);
-  expect(line).toBe(txt.trimEnd());
   await page.getByRole('button', { name: 'Choose a publication path' }).click();
   await page.getByRole('radio', { name: /^DNS \(unsigned\)/ }).check();
   await expect(page.getByRole('button', { name: 'Install DNS TXT' })).toBeEnabled();
@@ -83,7 +75,7 @@ test('unsigned workshop signs exact text, checks edits offline, and exports an i
   await expect(page.getByRole('button', { name: 'TXT installed' })).toBeVisible();
   await expect(page.getByRole('button', { name: 'Create a document' })).toBeHidden();
   await page.getByText('See the HTTPS line', { exact: true }).click();
-  await expect(page.locator('#https-url')).toHaveText(`https://publisher.example/.well-known/sdpp/${stem}.txt`);
+  await expect(page.locator('#https-url')).toHaveText(`https://publisher.example/.well-known/sdpp/${stem}.json`);
   await expect(page.locator('#https-value')).toHaveText(line);
   await installHttps.click();
   await expect(page.getByRole('button', { name: 'HTTPS line installed' })).toBeVisible();
@@ -112,7 +104,7 @@ test('unsigned workshop signs exact text, checks edits offline, and exports an i
   expect(content.toString('utf8')).toBe(text);
   execFileSync('python', ['-c', PYTHON_PARITY], {
     env: { ...process.env, PYTHONPATH: resolve('python') },
-    input: JSON.stringify({ pem: pem.toString('base64'), pub, txt, sidecar: sidecar.toString('base64'), content: content.toString('base64') }),
+    input: JSON.stringify({ pem: pem.toString('base64'), body, sidecar: sidecar.toString('base64'), content: content.toString('base64') }),
   });
   await page.getByRole('button', { name: 'Restore signed text' }).click();
   await expect(editor).toHaveValue(text);

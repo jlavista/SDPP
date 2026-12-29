@@ -1,6 +1,5 @@
 import {
-  algorithmLabel, algorithmSpec, FormatError, httpsKeyUrl, httpsLineMatches, httpsRecordLine, MAX_PUB_FILE,
-  octets, owner, parsePublicKeyLine, type KeyRecord,
+  algorithmLabel, algorithmSpec, httpsKeyUrl, httpsRecordProblem, owner, type KeyRecord,
 } from './core';
 import { suffixList } from './domain-age';
 import { registrableDomain } from './rdap';
@@ -57,39 +56,8 @@ export function suggestNextSelector(existingSelectors: Iterable<string>, preferr
   return `${prefix}${n}`;
 }
 
-/** Checks the body of the optional `.pub` file against the key record's `ph`. */
-export function checkPublicKeyFile(body: Uint8Array, key: KeyRecord, domain: string, selector: string): Finding {
-  const warn = (reason: string): Finding => ({ kind: 'warn', summary: `Optional .pub key file ${reason}. Verifiers never use .pub.` });
-  if (body.length > MAX_PUB_FILE) return warn('exceeds the size limit');
-  try {
-    const file = parsePublicKeyLine(octets(body).replace(/\n$/, ''));
-    if (file.domain !== domain) return warn('domain mismatch');
-    if (file.selector !== selector) return warn('selector mismatch');
-    if (file.algorithm !== key.algorithm) return warn('algorithm mismatch');
-    if (file.fingerprint !== key.fingerprint) return warn('does not match ph in the DNS record (its SHA-512 differs): it is a different key');
-  } catch (error) {
-    if (error instanceof FormatError) return warn(`is malformed: ${error.message}`);
-    throw error;
-  }
-  const spec = algorithmSpec(key.algorithm);
-  return { kind: 'verified', summary: `Present; its SHA-512 equals ph (${spec?.label ?? key.algorithm} public key).` };
-}
-
-export function pubFinding(dns: ClassifiedDns, pub: HttpsCheck | undefined): Finding {
-  if (!dns.key || dns.key.revoked || !pub) return { kind: 'other', summary: 'Not checked: there is no active key record.' };
-  if (!pub.ok || !pub.body) {
-    return {
-      kind: 'warn',
-      summary: `Optional .pub key file not available: ${pub.reason} Verifiers never use .pub; publishing the Base64 public key here only helps tools that audit your setup.`,
-    };
-  }
-  const [selector, domain] = dns.diag.owner.split('._sdpp.');
-  return checkPublicKeyFile(pub.body, dns.key, domain, selector);
-}
-
 export function witnessFileWarning(file: HttpsCheck) {
-  return file.redirectedTo || file.body?.at(-2) === 13
-    ? 'For witnesses, avoid redirects and use only an optional final LF.' : '';
+  return file.redirectedTo ? 'For witnesses, serve the JSON file without redirects.' : '';
 }
 
 export function retirement(key: KeyRecord, now = Math.floor(Date.now() / 1000)) {
@@ -105,7 +73,6 @@ export function retirement(key: KeyRecord, now = Math.floor(Date.now() / 1000)) 
 export function verdict(
   dns: ClassifiedDns,
   https: HttpsCheck | undefined,
-  pub: Finding,
   domain: string,
   selector: string,
   ownerName: string,
@@ -131,30 +98,27 @@ export function verdict(
   if (diag.state === 'insecure' && new Set(diag.resolvers).size < 3) return notReady('Fewer than three independent DNS answers.');
   const cutoff = retirement(key);
   if (cutoff?.retired) return { badge: 'Retired', kind: 'warn', summary: cutoff.summary, retired: true };
-  const pubWarning = pub.kind === 'warn' && !pub.summary.startsWith('Optional .pub key file not available:')
-    ? ` Warning: ${pub.summary}`
-    : '';
   const retiredNote = cutoff ? ` ${cutoff.summary}` : '';
   if (diag.state === 'secure') {
-    return { badge: 'Ready (DNSSEC)', kind: 'verified', summary: `${domain} (selector "${selector}") has an authenticated ${algorithmLabel(key.algorithm)} key record. No HTTPS file is required.${retiredNote}${pubWarning}` };
+    return { badge: 'Ready (DNSSEC)', kind: 'verified', summary: `${domain} (selector "${selector}") has an authenticated ${algorithmLabel(key.algorithm)} key record. No HTTPS file is required.${retiredNote}` };
   }
   if (record?.conflict != null) return notReady(publicRecordFinding(record).summary);
   const httpsUrl = httpsKeyUrl(domain, selector, key.fingerprint);
-  const httpsMatches = !!https?.ok && !!https.body && httpsLineMatches(https.body, httpsRecordLine(domain, selector, key.line));
+  const httpsMatches = !!https?.ok && !!https.body && !httpsRecordProblem(https.body, domain, selector, key);
   const agreement = `${diag.resolvers!.join(', ')} agree on the key record for ${domain}.`;
   const pending: string[] = [];
-  if (!https) pending.push('Check the live website files.');
-  else if (!httpsMatches) pending.push(`For witnesses, serve the labeled record at ${httpsUrl} without redirects.`);
+  if (!https) pending.push('Check the live website record.');
+  else if (!httpsMatches) pending.push(`For witnesses, serve the JSON record at ${httpsUrl} without redirects.`);
   else {
     const warning = witnessFileWarning(https);
     if (warning) pending.push(warning);
   }
   if (record?.onRecordSince == null) pending.push('Confirm a matching witness capture.');
   if (pending.length) {
-    return { badge: 'Setup incomplete', kind: 'warn', summary: `${agreement} ${pending.join(' ')}${retiredNote}${pubWarning}` };
+    return { badge: 'Setup incomplete', kind: 'warn', summary: `${agreement} ${pending.join(' ')}${retiredNote}` };
   }
   return { badge: 'Ready (DNS + public record)', kind: 'verified',
-    summary: `${agreement} The website record and a witness capture match DNS.${retiredNote}${pubWarning}` };
+    summary: `${agreement} The website record and a witness capture match DNS.${retiredNote}` };
 }
 
 export function checkPublicRecord(domain: string, selector: string, line: string) {

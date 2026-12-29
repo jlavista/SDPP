@@ -145,14 +145,17 @@
     }
   }
 
-  async function saveSelectorToWordPress(domain, selector, txt, pub) {
+  async function saveSelectorToWordPress(domain, selector, line) {
+    const sdpp = await loadSdpp();
+    const json = sdpp.formBody(line);
+    sdpp.readRecord(json, domain, selector);
     const res = await fetch(`${SDPP_ADMIN.restBase}/selector`, {
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
         'X-WP-Nonce': SDPP_ADMIN.nonce,
       },
-      body: JSON.stringify({ domain, selector, txt, pub, set_active: true }),
+      body: JSON.stringify({ domain, selector, json, set_active: true }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.message || `HTTP ${res.status}`);
@@ -161,7 +164,7 @@
     state.txt = data.dns_txt;
     SDPP_ADMIN.configured = true;
     if (!SDPP_ADMIN.settings.selectors) SDPP_ADMIN.settings.selectors = {};
-    SDPP_ADMIN.settings.selectors[data.selector] = { d: data.domain, s: data.selector, ph: data.ph };
+    SDPP_ADMIN.settings.selectors[data.selector] = { d: data.domain, s: data.selector, ph: data.ph, json: json.slice(0, -1) };
     SDPP_ADMIN.settings.domain = data.domain;
     SDPP_ADMIN.settings.active_selector = data.active_selector;
     if (!data.active_selector || data.active_selector === data.selector) {
@@ -181,8 +184,12 @@
     if (valEl) valEl.textContent = state.txt || '(Create or save a key in Step 1 first)';
     try {
       const sdpp = await loadSdpp();
-      const ph = SDPP_ADMIN.settings.selectors?.[state.selector]?.ph;
-      if (urlEl && state.txt && ph) urlEl.textContent = sdpp.httpsKeyUrl(state.domain, state.selector, ph);
+      const entry = SDPP_ADMIN.settings.selectors?.[state.selector];
+      if (urlEl && state.txt && entry?.ph) {
+        urlEl.textContent = !entry.json && !entry.pub && !state.txt.endsWith('ph=')
+          ? 'Supply the original public key in Step 1 to publish JSON'
+          : sdpp.httpsKeyUrl(state.domain, state.selector, entry.ph);
+      }
       const host = sdpp.suggestedDnsHost(state.domain, state.selector);
       if (hostEl) hostEl.textContent = host.shortHost;
       if (hintEl) hintEl.textContent = `${host.hint} (Full DNS name: ${host.fullHost})`;
@@ -290,11 +297,11 @@
       const sdpp = await loadSdpp();
       const bundle = await sdpp.createKeyBundle(domain, selector, pass1, 'mldsa87');
       downloadText(`${bundle.selector}.pem`, bundle.pem);
-      await saveSelectorToWordPress(bundle.domain, bundle.selector, bundle.httpsTxt, bundle.pub);
+      await saveSelectorToWordPress(bundle.domain, bundle.selector, bundle.json);
       setStatus(
         status,
         'ok',
-        `Key created! It signs as ${sdpp.signerName(bundle.domain, bundle.selector)}. Saved ${bundle.selector}.pem to your computer (keep it offline) and published ${bundle.httpsTxtUrl} on WordPress.`,
+        `Key created! It signs as ${sdpp.signerName(bundle.domain, bundle.selector)}. Saved ${bundle.selector}.pem to your computer (keep it offline) and published ${bundle.httpsUrl} on WordPress.`,
       );
       showStep(2);
     } catch (err) {
@@ -302,7 +309,7 @@
     }
   });
 
-  // Step 1 alternate: an existing key file names its own domain and selector; pasted .txt / .pub use the fields above.
+  // An existing key file names its own domain and selector; pasted JSON must match the fields above.
   let existingKey = null;
   $('sdpp-existing-pem')?.addEventListener('change', () => {
     const file = $('sdpp-existing-pem')?.files?.[0];
@@ -329,11 +336,11 @@
         const passEl = $('sdpp-existing-pass');
         const bundle = await sdpp.loadKeyBundle((await reading).bytes, passEl?.value || undefined);
         if (passEl) passEl.value = '';
-        await saveSelectorToWordPress(bundle.domain, bundle.selector, bundle.httpsTxt, bundle.pub);
+        await saveSelectorToWordPress(bundle.domain, bundle.selector, bundle.json);
         if ($('sdpp-domain')) $('sdpp-domain').value = bundle.domain;
         if ($('sdpp-selector')) $('sdpp-selector').value = bundle.selector;
         if ($('sdpp-selector-preview')) $('sdpp-selector-preview').textContent = bundle.selector;
-        setStatus(status, 'ok', `Saved ${bundle.httpsTxtUrl} to WordPress for ${sdpp.signerName(bundle.domain, bundle.selector)}, the name in your key file.`);
+        setStatus(status, 'ok', `Saved ${bundle.httpsUrl} to WordPress for ${sdpp.signerName(bundle.domain, bundle.selector)}, the name in your key file.`);
         showStep(2);
       } catch (err) {
         setStatus(status, 'error', err?.message || String(err));
@@ -342,12 +349,11 @@
     }
     const domain = ($('sdpp-domain')?.value || '').trim();
     const selector = ($('sdpp-selector')?.value || '').trim();
-    const txt = $('sdpp-paste-txt')?.value || '';
-    const pub = $('sdpp-paste-pub')?.value || '';
+    const json = $('sdpp-paste-json')?.value || '';
     try {
       setStatus(status, 'info', 'Saving public key record to WordPress...');
-      const saved = await saveSelectorToWordPress(domain, selector, txt, pub);
-      setStatus(status, 'ok', `Saved ${saved.https_txt_url} to WordPress.`);
+      const saved = await saveSelectorToWordPress(domain, selector, json);
+      setStatus(status, 'ok', `Saved ${saved.https_url} to WordPress.`);
       showStep(2);
     } catch (err) {
       setStatus(status, 'error', err?.message || String(err));

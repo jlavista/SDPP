@@ -210,10 +210,9 @@ def test_key_record_candidates_and_https_confirmation():
         return result.records[0].status, result.https_lookups
 
     labeled = sdpp.https_key_file(KEY87, "example.org", "key1").rstrip("\n").encode()
-    for ending in (b"\n", b"\r\n", b""):
-        assert run([line], labeled + ending) == ("Verified (DNS + HTTPS)", 1)
+    assert run([line], labeled + b"\n") == ("Verified (DNS + HTTPS)", 1)
     for body in (line.encode(), labeled + b"\n\n", labeled + b" \n", b"\xef\xbb\xbf" + labeled,
-                 labeled + b"\r", labeled.replace(b"SDPP1", b"sdpp1")):
+                 labeled + b"\r", labeled, labeled + b"\r\n", labeled.replace(b"SDPP1", b"sdpp1") + b"\n"):
         assert run([line], body) == ("Unable to verify", 1)
     assert run(["v=spf1 -all", "v=SDPP1x", line], None, "secure") == ("Verified (DNSSEC)", 0)
     for txt in ([], [line, line], [line, "v=SDPP1"], ["v=SDPP1"], [line.replace("ph=", "ph= ")],

@@ -646,7 +646,7 @@ func TestKeygenAPI(t *testing.T) {
 		t.Fatalf("keygen: %d %s", code, raw)
 	}
 	checkKeys(t, "keygen", raw, "keyId", "keyName", "encrypted", "path", "folder", "files", "algorithm", "algorithmName", "algorithmLabel", "domain",
-		"selector", "signsFor", "dnsName", "txt", "zoneLine", "httpsUrl", "httpsBody", "pubUrl", "pubBody", "revocation", "ph", "httpsRevocation")
+		"selector", "signsFor", "dnsName", "txt", "zoneLine", "httpsUrl", "httpsBody", "revocation", "ph", "httpsRevocation")
 	var k keygenResponse
 	json.Unmarshal(raw, &k)
 	pemText := mustRead(t, k.Path)
@@ -657,14 +657,12 @@ func TestKeygenAPI(t *testing.T) {
 	line := keyLine(t, saved.Key)
 	ph, _ := sdpp.KeyFingerprint(saved.Key.PublicKey())
 	stem, _ := sdpp.KeyFileStem(ph)
-	pub, _ := sdpp.PublicKeyFile(saved.Key.PublicKey(), "example.com", "press1")
 	body, _ := sdpp.HTTPSKeyFile(saved.Key.PublicKey(), "example.com", "press1")
 	if k.KeyName != "press1.pem" || k.Path != filepath.Join(s.keysDir, "press1.pem") || k.Folder != s.keysDir || k.Algorithm != "mldsa87" ||
 		k.AlgorithmName != "ML-DSA-87" || k.AlgorithmLabel != "ML-DSA-87, post-quantum signature" || k.Domain != "example.com" ||
 		k.Selector != "press1" || k.SignsFor != "press1._sdpp.example.com" || k.DNSName != "press1._sdpp.example.com" || k.TXT != line || !strings.HasPrefix(line, "v=SDPP1; a=mldsa87; ph=") ||
-		k.ZoneLine != `press1._sdpp.example.com. IN TXT "`+line+`"` || k.HTTPSURL != "https://example.com/.well-known/sdpp/"+stem+".txt" ||
-		k.HTTPSBody != body || k.PubURL != "https://example.com/.well-known/sdpp/"+stem+".pub" || k.PubBody != pub ||
-		k.PH != ph || k.Tombstone != "v=SDPP1; d=example.com; s=press1; a=mldsa87; ph=\n" ||
+		k.ZoneLine != `press1._sdpp.example.com. IN TXT "`+line+`"` || k.HTTPSURL != "https://example.com/.well-known/sdpp/"+stem+".json" ||
+		k.HTTPSBody != body || k.PH != ph || k.Tombstone != `{"v":"SDPP1","d":"example.com","s":"press1","a":"mldsa87","ph":""}`+"\n" ||
 		k.Revocation != "v=SDPP1; a=mldsa87; ph=" {
 		t.Errorf("keygen result: %s", raw)
 	}
@@ -672,8 +670,8 @@ func TestKeygenAPI(t *testing.T) {
 	for _, f := range k.Files {
 		roles = append(roles, f.Role+" "+f.Name)
 	}
-	if !slices.Equal(roles, []string{"private press1.pem", "record " + stem + ".txt", "public " + stem + ".pub"}) ||
-		string(s.download(t, k.Files[1].ID)) != body || string(s.download(t, k.Files[2].ID)) != pub {
+	if !slices.Equal(roles, []string{"private press1.pem", "record " + stem + ".json"}) ||
+		string(s.download(t, k.Files[1].ID)) != body {
 		t.Errorf("key files: %v", roles)
 	}
 
@@ -709,53 +707,78 @@ func TestLoadKeyAndExportWebFilesAPI(t *testing.T) {
 	var loaded keygenResponse
 	if code := s.postJSON(t, "/api/load-key", map[string]any{"key": k.KeyID, "passphrase": "a long passphrase"}, &loaded); code != 200 ||
 		!loaded.Encrypted || loaded.Domain != "example.com" || loaded.Selector != "press1" || loaded.SignsFor != k.SignsFor ||
-		loaded.TXT != k.TXT || loaded.PubBody != k.PubBody || loaded.DNSName != k.DNSName || len(loaded.Files) != 2 {
+		loaded.TXT != k.TXT || loaded.HTTPSBody != k.HTTPSBody || loaded.DNSName != k.DNSName || len(loaded.Files) != 1 {
 		t.Fatalf("load-key: %d %+v", code, loaded)
 	}
 
-	// Export website files into <site>/.well-known/sdpp/.
+	if res := s.do(call{method: "GET", path: "/download/" + loaded.Files[0].ID}); res.Header().Get("Content-Type") != "application/json" || res.Body.String() != k.HTTPSBody {
+		t.Fatal("incorrect download type or bytes")
+	}
+	// Export one public record into <site>/.well-known/sdpp/.
 	siteDir := t.TempDir()
 	var exported struct {
 		Dir   string      `json:"dir"`
 		Files []savedFile `json:"files"`
 	}
 	if code := s.postJSON(t, "/api/export-web-files", map[string]any{
-		"folder": siteDir, "domain": k.Domain, "ph": k.PH, "selector": "press1", "txtId": loaded.Files[0].ID, "pubId": loaded.Files[1].ID,
+		"folder": siteDir, "domain": k.Domain, "ph": k.PH, "selector": "press1", "recordId": loaded.Files[0].ID,
 	}, &exported); code != 200 {
 		t.Fatalf("export-web-files: %d", code)
 	}
 	wantDir := filepath.Join(siteDir, ".well-known", "sdpp")
-	if exported.Dir != wantDir || len(exported.Files) != 2 {
+	if exported.Dir != wantDir || len(exported.Files) != 1 {
 		t.Fatalf("export result: %+v", exported)
 	}
 	stem, _ := sdpp.KeyFileStem(k.PH)
-	if string(mustRead(t, filepath.Join(wantDir, stem+".txt"))) != k.HTTPSBody {
-		t.Errorf("exported .txt mismatch")
+	path := filepath.Join(wantDir, stem+".json")
+	if entries, _ := os.ReadDir(wantDir); len(entries) != 1 || string(mustRead(t, path)) != k.HTTPSBody {
+		t.Errorf("expected one exact JSON file")
 	}
-	if string(mustRead(t, filepath.Join(wantDir, stem+".pub"))) != k.PubBody {
-		t.Errorf("exported .pub mismatch")
-	}
-	if err := os.Remove(filepath.Join(wantDir, stem+".txt")); err != nil {
-		t.Fatal(err)
-	}
+	t.Run("migrate alongside legacy files", func(t *testing.T) {
+		site := t.TempDir()
+		dest := filepath.Join(site, ".well-known", "sdpp")
+		if err := os.MkdirAll(dest, 0755); err != nil {
+			t.Fatal(err)
+		}
+		prefix := "v=SDPP1; d=example.com; s=press1; a=mldsa87; "
+		legacy := filepath.Join(dest, stem+".txt")
+		writeFile(t, legacy, []byte(prefix+"ph=\n"))
+		req := map[string]any{"folder": site, "domain": k.Domain, "ph": k.PH, "selector": k.Selector, "recordId": k.Files[1].ID}
+		if code := s.postJSON(t, "/api/export-web-files", req, &e); code != 400 || fileExists(filepath.Join(dest, stem+".json")) {
+			t.Fatal("export next to legacy revocation", code)
+		}
+		active := prefix + "ph=" + k.PH + "\n"
+		writeFile(t, legacy, []byte(active))
+		var record struct{ P string }
+		if err := json.Unmarshal([]byte(k.HTTPSBody), &record); err != nil {
+			t.Fatal(err)
+		}
+		pub := filepath.Join(dest, stem+".pub")
+		raw := prefix + "p=" + record.P + "\n"
+		writeFile(t, pub, []byte(raw))
+		if code := s.postJSON(t, "/api/export-web-files", req, &exported); code != 200 || string(mustRead(t, legacy)) != active || string(mustRead(t, pub)) != raw || string(mustRead(t, filepath.Join(dest, stem+".json"))) != k.HTTPSBody {
+			t.Fatal("matching legacy companions not preserved", code)
+		}
+	})
+	writeFile(t, path, []byte("already here"))
 	if code := s.postJSON(t, "/api/export-web-files", map[string]any{
-		"folder": siteDir, "domain": k.Domain, "ph": k.PH, "selector": k.Selector, "txtId": loaded.Files[0].ID, "pubId": loaded.Files[1].ID,
-	}, &e); code != 400 || fileExists(filepath.Join(wantDir, stem+".txt")) || string(mustRead(t, filepath.Join(wantDir, stem+".pub"))) != k.PubBody {
+		"folder": siteDir, "domain": k.Domain, "ph": k.PH, "selector": k.Selector, "recordId": loaded.Files[0].ID,
+	}, &e); code != 400 || string(mustRead(t, path)) != "already here" {
 		t.Fatal("partial export or clobbered existing public key")
 	}
 	// Refuse private .pem output IDs and invalid selectors.
 	if code := s.postJSON(t, "/api/export-web-files", map[string]any{
-		"folder": siteDir, "domain": k.Domain, "ph": k.PH, "selector": "press1", "txtId": k.Files[0].ID, "pubId": loaded.Files[1].ID,
+		"folder": t.TempDir(), "domain": k.Domain, "ph": k.PH, "selector": "press1", "recordId": k.Files[0].ID,
 	}, &e); code != 400 {
-		t.Errorf("exporting private key as txtId should fail: %d", code)
+		t.Errorf("exporting private key as recordId should fail: %d", code)
 	}
 	if code := s.postJSON(t, "/api/export-web-files", map[string]any{
-		"folder": siteDir, "domain": k.Domain, "ph": k.PH, "selector": "../evil", "txtId": loaded.Files[0].ID, "pubId": loaded.Files[1].ID,
+		"folder": t.TempDir(), "domain": k.Domain, "ph": k.PH, "selector": "../evil", "recordId": loaded.Files[0].ID,
 	}, &e); code != 400 {
 		t.Errorf("invalid selector should fail: %d", code)
 	}
 	if code := s.postJSON(t, "/api/export-web-files", map[string]any{
-		"folder": filepath.Join(siteDir, "does-not-exist"), "selector": "press1", "txtId": loaded.Files[0].ID, "pubId": loaded.Files[1].ID,
+		"folder": filepath.Join(siteDir, "does-not-exist"), "selector": "press1", "recordId": loaded.Files[0].ID,
 	}, &e); code != 400 {
 		t.Errorf("missing folder should fail: %d", code)
 	}
@@ -768,7 +791,7 @@ func TestLookupRequiresExpectedDestination(t *testing.T) {
 	calls := 0
 	s.fetchHTTPSKey = func(d, selector, ph string) ([]byte, error) {
 		calls++
-		return []byte("v=SDPP1; d=example.org; s=key1; a=mldsa87; ph="), nil
+		return []byte(`{"v":"SDPP1","d":"example.org","s":"key1","a":"mldsa87","ph":""}` + "\n"), nil
 	}
 	for _, req := range []keyLookup{
 		{Record: record.ID},
@@ -791,8 +814,7 @@ func TestCheckDomainAPI(t *testing.T) {
 	s, _ := testServer(t)
 	k := newKey(t, sdpp.AlgorithmMLDSA87)
 	z := newZone("secure")
-	_, pubPath, _, _, _ := testPublication(t, k)
-	p := publisher{pubPath: pubFile(t, k)}
+	p := publisher{}
 	s.lookupKey, s.get = z.lookupKey, p.get
 	// checkResponse embeds a pointer to an unexported type, which encoding/json cannot allocate.
 	type checkResult struct {
@@ -812,13 +834,13 @@ func TestCheckDomainAPI(t *testing.T) {
 		return out, raw
 	}
 	out, raw := check(200)
-	checkKeys(t, "check-domain", raw, "domain", "selector", "resolver", "verdict", "ready", "revoked", "summary", "dns", "https", "pub",
+	checkKeys(t, "check-domain", raw, "domain", "selector", "resolver", "verdict", "ready", "revoked", "summary", "dns", "https",
 		"revocation_record", "registration", "kind", "registrationRows", "registrationNote", "not_after", "retired")
 	if out.Kind != "other" || out.Verdict != "Not ready: No SDPP key record at key1._sdpp.example.org." || out.Resolver != "google" {
 		t.Errorf("no key: %s", raw)
 	}
 	z.publish(t, "example.org", "key1", keyLine(t, k))
-	if out, raw := check(200); out.Kind != "verified" || out.Verdict != "Ready (DNSSEC)" || !out.Pub.OK {
+	if out, raw := check(200); out.Kind != "verified" || out.Verdict != "Ready (DNSSEC)" || out.HTTPS.Checked {
 		t.Errorf("ready: %s", raw)
 	}
 	z.publish(t, "example.org", "key1", keyLine(t, k)+"; na=0")

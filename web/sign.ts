@@ -1,6 +1,6 @@
 import {
   algorithmLabel, DEFAULT_ALGORITHM, FormatError, httpsKeyUrl, httpsRecordLine, keyFileStem,
-  owner, parsePublicKeyLine, PublicationIndex, publicKeyLine, publicKeyUrl, revocationLine, utf8,
+  keyRecordLine, owner, parsePublicKeyLine, PublicationIndex, revocationLine, utf8,
 } from './core';
 import { wireCopyButton } from './clipboard';
 import { displayDomain, inputDomain, signerName } from './results';
@@ -32,8 +32,7 @@ function serverSnippet(kind: string, domain: string, stem: string, line: string)
       return {
         label: 'nginx server block',
         code: `location ^~ ${dir} {\n` +
-              `    types { text/plain txt pub; }\n` +
-              `    default_type text/plain;\n` +
+              `    types { application/json json; text/plain txt pub; }\n` +
               `    add_header Access-Control-Allow-Origin "*" always;\n` +
               `    add_header X-Content-Type-Options "nosniff" always;\n` +
               `    try_files $uri =404;\n` +
@@ -42,8 +41,8 @@ function serverSnippet(kind: string, domain: string, stem: string, line: string)
     case 'apache':
       return {
         label: 'Apache (.htaccess or vhost)',
-        code: `<LocationMatch "^/\\.well-known/sdpp/[a-z2-7]{4}(-[a-z2-7]{4}){4}\\.(txt|pub)$">\n` +
-              `    ForceType text/plain\n` +
+        code: `<LocationMatch "^/\\.well-known/sdpp/[a-z2-7]{4}(-[a-z2-7]{4}){4}\\.json$">\n` +
+              `    ForceType application/json\n` +
               `    Header always set Access-Control-Allow-Origin "*"\n` +
               `    Header always set X-Content-Type-Options "nosniff"\n` +
               `</LocationMatch>`,
@@ -51,19 +50,19 @@ function serverSnippet(kind: string, domain: string, stem: string, line: string)
     case 'cloudflare-pages':
       return {
         label: 'Cloudflare Pages / Netlify (_headers)',
-        code: `${dir}*\n` +
-              `  Content-Type: text/plain; charset=utf-8\n` +
+        code: `${dir}${stem}.json\n` +
+              `  Content-Type: application/json; charset=utf-8\n` +
               `  Access-Control-Allow-Origin: *\n` +
               `  X-Content-Type-Options: nosniff`,
       };
     case 'cloudflare-worker':
       return {
         label: 'Cloudflare Worker',
-        code: `const KEY_RECORD = "${line}";\n` +
-              `if (url.hostname === "${domain}" && url.pathname === "${dir}${stem}.txt") {\n` +
+        code: `const KEY_RECORD = ${JSON.stringify(line)};\n` +
+              `if (url.hostname === "${domain}" && url.pathname === "${dir}${stem}.json") {\n` +
               `  return new Response(KEY_RECORD + "\\n", {\n` +
               `    headers: {\n` +
-              `      "Content-Type": "text/plain; charset=utf-8",\n` +
+              `      "Content-Type": "application/json; charset=utf-8",\n` +
               `      "Access-Control-Allow-Origin": "*",\n` +
               `      "Cache-Control": "public, max-age=300",\n` +
               `    },\n` +
@@ -74,21 +73,21 @@ function serverSnippet(kind: string, domain: string, stem: string, line: string)
       return {
         label: 'Caddy (Caddyfile)',
         code: `${domain} {\n` +
-              `    @sdpp path ${dir}*\n` +
-              `    header @sdpp Content-Type "text/plain; charset=utf-8"\n` +
+              `    @sdpp path ${dir}${stem}.json\n` +
+              `    header @sdpp Content-Type "application/json; charset=utf-8"\n` +
               `    header @sdpp Access-Control-Allow-Origin "*"\n` +
               `}`,
       };
     default:
       return {
         label: 'GitHub Pages / static hosting',
-        code: `# Place ${stem}.txt (and optionally ${stem}.pub) in:\n` +
+        code: `# Place ${stem}.json in:\n` +
               `.well-known/sdpp/   (Jekyll: add include: [".well-known"] to _config.yml)\n\n` +
               `# Requirements checked by SDPP verifiers:\n` +
-              `# - https://${domain}${dir}${stem}.txt answers HTTP 200 over HTTPS\n` +
+              `# - https://${domain}${dir}${stem}.json answers HTTP 200 over HTTPS\n` +
               `# - No redirects for witness captures\n` +
-              `# - Content-Type: text/plain\n` +
-              `# - Body: exactly the labeled .txt record plus one LF\n` +
+              `# - Content-Type: application/json\n` +
+              `# - Body: exactly the JSON record plus one LF\n` +
               `# - Access-Control-Allow-Origin: * (lets browser verifiers read it)`,
       };
   }
@@ -156,7 +155,7 @@ export function wireSigner() {
     }
 
     if (!pubText) {
-      configStatus.textContent = 'Generate a key pair, load a private key, or paste the full .pub record to get your DNS and web server records.';
+      configStatus.textContent = 'Generate a key pair, load a private key, or paste the full JSON record to get your DNS and web server records.';
       configPanel.hidden = true;
       return;
     }
@@ -168,14 +167,12 @@ export function wireSigner() {
       if (pub.selector !== selector) throw new FormatError('Public key selector mismatch. Check the key name.');
       exported.check(pub);
     } catch (error) {
-      configStatus.textContent = error instanceof FormatError ? error.message : 'Invalid .pub record.';
+      configStatus.textContent = error instanceof FormatError ? error.message : 'Invalid JSON record.';
       configPanel.hidden = true;
       return;
     }
 
-    const { algorithm, fingerprint: ph } = pub;
-    const line = `v=SDPP1; a=${algorithm}; ph=${ph}`;
-    const httpsLine = httpsRecordLine(domain, selector, line);
+    const { algorithm, fingerprint: ph, dnsLine: line, line: httpsLine } = pub;
     const stem = keyFileStem(ph);
     const url = httpsKeyUrl(domain, selector, ph);
     const display = displayDomain(domain);
@@ -197,12 +194,8 @@ export function wireSigner() {
 
     el('https-path-url').textContent = url;
     el('https-key-body').textContent = httpsLine;
-    download('download-https-key', `${stem}.txt`, utf8.encode(httpsLine + '\n'));
-    el('download-https-key').textContent = `Download ${stem}.txt`;
-
-    el('pub-path-url').textContent = publicKeyUrl(domain, selector, ph);
-    download('download-pub-key', `${stem}.pub`, utf8.encode(pubText + '\n'));
-    el('download-pub-key').textContent = `Download ${stem}.pub`;
+    download('download-https-key', `${stem}.json`, utf8.encode(httpsLine + '\n'));
+    el('download-https-key').textContent = `Download ${stem}.json`;
 
     const snippet = serverSnippet(serverKind.value, domain, stem, httpsLine);
     el('server-snippet-label').textContent = snippet.label;
@@ -229,14 +222,15 @@ export function wireSigner() {
     if (active && pubText !== active.publicKeyText) {
       forgetKey();
       keyStatus.replaceChildren(element('strong', 'Public key edited manually'));
-      keyStatus.append(element('p', 'Paste the full .pub record for this domain and selector to prepare publishing instructions. Generate or load the matching private key to sign files in this browser.'));
+      keyStatus.append(element('p', 'Paste the full JSON record for this domain and selector to prepare publishing instructions. Generate or load the matching private key to sign files in this browser.'));
     }
     signBtn.disabled = !active;
   }
 
   function activate(signer: KeyFile) {
     forgetKey();
-    const publicKeyText = publicKeyLine(signer.domain, signer.selector, publicKeyOf(signer.key));
+    const publicKey = publicKeyOf(signer.key);
+    const publicKeyText = httpsRecordLine(signer.domain, signer.selector, keyRecordLine(signer.key.algorithm, publicKey), publicKey);
     active = { ...signer, publicKeyText, pub: parsePublicKeyLine(publicKeyText) };
     domainInput.value = signer.domain;
     selectorInput.value = signer.selector;
@@ -273,7 +267,7 @@ export function wireSigner() {
     keyDownloads.hidden = false;
     const note = document.createElement('p');
     note.append(`Download ${selector}.pem now and keep it offline, outside your website and any synced folder: the key exists only in this tab. `,
-      'Use DNSSEC if possible. For unsigned DNS, serve the labeled .txt record over HTTPS and confirm a witness capture before signing.');
+      'Use DNSSEC if possible. For unsigned DNS, serve the JSON record over HTTPS and confirm a witness capture before signing.');
     keyStatus.replaceChildren(element('strong', `${algorithmLabel(signer.key.algorithm)} key pair ready in memory`), keySummary(signer), note);
     updateConfig();
     updateSignerAvailability();
@@ -458,7 +452,7 @@ export function wireSigner() {
 
   wireCopyButton(el<HTMLButtonElement>('copy-txt-value'), () => el('dns-txt-value').textContent ?? '', el('dns-txt-value'));
   wireCopyButton(el<HTMLButtonElement>('copy-bind-line'), () => el('dns-bind-line').textContent ?? '', el('dns-bind-line'));
-  for (const id of ['download-https-key', 'download-pub-key', 'copy-https-key', 'copy-server-snippet']) {
+  for (const id of ['download-https-key', 'copy-https-key', 'copy-server-snippet']) {
     el(id).addEventListener('click', () => {
       if (id === 'copy-server-snippet' && serverKind.value !== 'cloudflare-worker') return;
       exported.check(active?.pub ?? parsePublicKeyLine(normalizedInputs().pubText), true);

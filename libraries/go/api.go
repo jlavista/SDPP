@@ -456,7 +456,7 @@ func LookupKey(domain, selector, resolver string) (Answer, error) {
 }
 
 // FetchHTTPSKey GETs HTTPSKeyURL(domain, selector, ph) and returns the raw body: HTTPS only, no credentials,
-// query or referrer, at most 512 octets, HTTP 200 and text/plain, following at most one redirect
+// query or referrer, at most 4096 octets, HTTP 200 and application/json, following at most one redirect
 // allowed by RedirectAllowed.
 func FetchHTTPSKey(domain, selector, ph string) ([]byte, error) {
 	return fetchHTTPSKey(domain, selector, ph)

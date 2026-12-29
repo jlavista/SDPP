@@ -315,11 +315,16 @@ func runWitness(ctx context.Context, req witnessRequest, lookup func(string, str
 	if req.PH == "" {
 		return nil, errors.New("revoked: supply the saved original --ph for the tombstone URL")
 	}
-	expected, err := sdpp.HTTPSRecordFile(domain, req.Selector, req.PH, key.Line)
+	if !slices.Contains(sdpp.Algorithms, key.Algorithm) {
+		return nil, sdpp.ErrUnsupportedAlgorithm
+	}
+	if !key.Revoked && req.PH != key.PH {
+		return nil, sdpp.ErrKeyHashMismatch
+	}
+	out.URL, err = sdpp.HTTPSKeyURL(domain, req.Selector, req.PH)
 	if err != nil {
 		return nil, err
 	}
-	out.URL, _ = sdpp.HTTPSKeyURL(domain, req.Selector, req.PH)
 	if req.Action == "status" {
 		pointers, err := storedPointers(domain, req.Selector, req.PH)
 		if err != nil {
@@ -329,12 +334,17 @@ func runWitness(ctx context.Context, req witnessRequest, lookup func(string, str
 		out.WitnessReport, err = sdpp.CheckWitnessesAt(ctx, domain, req.Selector, req.PH, key.Line, pointers, policy)
 		return out, err
 	}
-	file := fetchPublisherFile(get, domain, req.Selector, req.PH, ".txt", witnessCapture)
+	file := fetchPublisherFile(get, domain, req.Selector, req.PH, witnessCapture)
 	if !file.OK {
 		return nil, fmt.Errorf("cannot check the live key file: %s", file.reason)
 	}
-	if string(bytes.TrimSuffix(file.body, []byte("\n"))) != strings.TrimSuffix(expected, "\n") {
-		return nil, errors.New("serve the exact labeled record at the key URL without redirects, optionally followed by one LF")
+	if key.Revoked {
+		expected, err := sdpp.HTTPSRecordFile(domain, req.Selector, req.PH, key.Line)
+		if err != nil || string(file.body) != expected {
+			return nil, errors.New("serve the exact JSON tombstone, including its final LF, at the original key URL")
+		}
+	} else if err := sdpp.ValidateHTTPSConfirmation(file.body, domain, req.Selector, key.Line); err != nil {
+		return nil, fmt.Errorf("publisher JSON does not match DNS: %w", err)
 	}
 	for _, id := range policy.IDs {
 		out.Saves = append(out.Saves, saveWitness(ctx, file, id, req))

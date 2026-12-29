@@ -12,7 +12,7 @@ compatibility_date = "2026-01-01"
 
 # Public SDPP key records (no private keys ever belong here!).
 # Replace {} with your full keysMap from setup-cloudflare.mjs --dry-run.
-# Keep each selector's original d, s and full ph, plus labeled txt and pub
-# lines (pub is empty on revocation). Do not overwrite existing bindings.
+# Keep each selector's original d, s and full ph, plus the canonical json
+# line (no LF). Do not overwrite prior bindings or tombstones.
 [vars]
 SDPP_KEYS = '{}'

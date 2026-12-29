@@ -38,7 +38,7 @@ key, err := sdpp.GenerateKey("")
 pemText, err := sdpp.ExportPrivateKey(key, "example.org", "key1", []byte("passphrase"))
 
 // Publish this TXT record at key1._sdpp.example.org (sdpp.DNSName), preferably with DNSSEC.
-// For unsigned DNS, serve the labeled file at sdpp.HTTPSKeyURL
+// For unsigned DNS, serve the JSON body unchanged at sdpp.HTTPSKeyURL
 // and confirm a matching witness capture before signing.
 txt, err := sdpp.DNSTXTRecord(key.PublicKey())  // v=SDPP1; a=mldsa87; ph=<Base64 SHA-512 of the key>
 ph, err := sdpp.KeyFingerprint(key.PublicKey())
@@ -115,7 +115,7 @@ Optional arguments are passed in an options struct; a nil pointer means all defa
 | `PublicRoots` | `"public"`: `[]byte(PublicRoots)` as `VerifyOptions.TSARoots` selects `PublicTSARootsPEM` |
 | `StatusVerifiedDNSSEC`, `StatusVerifiedDNSHTTPS`, `StatusVerifiedDNS`, `StatusVerifiedPublicRecord`, `StatusInvalid`, `StatusRevoked`, `StatusUnableToVerify`, `StatusUnsigned`; `Statuses []string` | `Verified (DNSSEC)`, `Verified (DNS + HTTPS)`, `Verified (DNS, 3 resolvers)`, `Verified (DNS + public record)`, `Invalid`, `Revoked`, `Unable to verify`, `Unsigned` |
 | `MaxSignedPart`, `MaxRecordLine`, `MaxTimestamps`, `MaxRecords`, `MaxSDPPData`, `MaxSourceURI` | 65536 (signed part, `v=` through the end of `b`), 131072 (record line including `tst` fields), 4 (`tst` per record), 16 (records per file), 1048576 (SDPP data per file: lines, line ends and framing), 2048 (decoded `u`). Exceeding one is `Invalid`. |
-| `MaxLookups`, `MaxHTTPSKeyFile`, `MaxPublicKeyFile` | 16 distinct DNS owners per file; 512 octets for `.txt`, 4096 for `.pub`, including the line ending. |
+| `MaxLookups`, `MaxHTTPSKeyFile`, `MaxPublicKeyFile` | 16 distinct DNS owners per file; both file limits are 4096 octets for the JSON record, including its final LF. |
 | `PBKDF2Iterations` | 600000 (`ExportPrivateKey`) |
 | `LastRecord` | `"last"`, for `TimestampOptions.Record` |
 
@@ -138,16 +138,14 @@ A `*PrivateKey` is an algorithm name plus a 32-byte ML-DSA seed (FIPS 204 ξ); i
 | `func DNSTXTRecord(publicKey []byte, notAfter ...int64) (string, error)` | The key record `v=SDPP1; a=<algorithm>; ph=<KeyFingerprint>`, followed by `; na=<notAfter>` when a retirement cutoff is given: at most one, a Unix time from 0 to 253402300799 (otherwise a plain error). |
 | `func RevocationTXTRecord(algorithm string) (string, error)` | The revocation record `v=SDPP1; a=<algorithm>; ph=`; `""` means `mldsa87`. |
 | `func KeyFileStem(ph string) (string, error)` | First 20 lowercase RFC 4648 Base32 symbols of the decoded SHA-512 digest, grouped in fours with ASCII hyphens. |
-| `func HTTPSKeyURL(domain, selector, ph string) (string, error)` | `https://<domain>/.well-known/sdpp/<stem>.txt` |
-| `func HTTPSKeyFile(publicKey []byte, domain, selector string, notAfter ...int64) (string, error)` | `v=SDPP1; d=<domain>; s=<selector>; a=<algorithm>; ph=<fingerprint>[; na=<cutoff>]` + LF. |
-| `func HTTPSRecordFile(domain, selector, ph, line string) (string, error)` | Label a canonical DNS line for the specified digest. To publish a tombstone at its previous URL, supply the saved original `ph` and the DNS revocation line with empty `ph=` and no `na`. |
-| `func PublicKeyURL(domain, selector, ph string) (string, error)` | `https://<domain>/.well-known/sdpp/<stem>.pub` |
-| `func PublicKeyFile(publicKey []byte, domain, selector string) (string, error)` | `v=SDPP1; d=<domain>; s=<selector>; a=<algorithm>; p=<Base64(publicKey)>` + LF. Optional discovery only. |
-| `func InspectKeyFile(body []byte) (*KeyFileInfo, error)` | Offline, recover the declared domain, selector and algorithm, even after a rename. An empty `ph=` sets `Revoked` and leaves `PH`, `Filename` and `URL` empty: the prior fingerprint is unknown. A file alone authenticates neither ownership nor revocation. |
+| `func HTTPSKeyURL(domain, selector, ph string) (string, error)` | `https://<domain>/.well-known/sdpp/<stem>.json` |
+| `func HTTPSKeyFile(publicKey []byte, domain, selector string, notAfter ...int64) (string, error)` | Canonical active JSON, including the public key, digest, optional retirement cutoff and final LF. |
+| `func HTTPSRecordFile(domain, selector, ph, line string, publicKey ...[]byte) (string, error)` | Supply the canonical DNS line and one matching public key. For a tombstone, supply the saved original `ph`, the DNS revocation line with empty `ph=` and no `na`, and **omit** the key argument. |
+| `func InspectKeyFile(body []byte) (*KeyFileInfo, error)` | Offline, recover the declared domain, selector, algorithm and active `PublicKey`, even after a rename. Empty `ph` sets `Revoked` and leaves `PH`, `Filename` and `URL` empty: the prior fingerprint is unknown. A file alone authenticates neither ownership nor revocation. |
 | `func ValidateKeyFile(body []byte, domain, selector, algorithm, ph, filename string) (*KeyFileInfo, error)` | Compare independent expectations, including the requested basename and complete digest. Errors distinguish `ErrFormat`, `ErrDomainMismatch`, `ErrSelectorMismatch`, `ErrKeyAlgorithmMismatch`, `ErrKeyHashMismatch` and `ErrKeyFilenameMismatch`. |
-| `func ValidateHTTPSConfirmation(body []byte, domain, selector, dnsLine string) error` | Check a direct HTTPS response against the agreed active DNS line. Only this check permits CRLF. Offline files and archive captures allow one LF or no terminator. A tombstone never confirms an active key. |
+| `func ValidateHTTPSConfirmation(body []byte, domain, selector, dnsLine string) error` | Check the key length and full digest, identity and retirement cutoff against the agreed active DNS line. A tombstone never confirms an active key. |
 | `func CheckKeyPublications(bodies ...[]byte) error` | Reject conflicting records at a domain and stem or reuse of a selector. Always protect existing files against overwrite too. |
-| `func LookupHTTPSKey(domain, selector, algorithm, ph string) (*KeyFileInfo, error)` | Explicitly fetch and validate one `.txt` without an SDPP DNS lookup. Use the original key's algorithm and fingerprint; `""` for the algorithm is only for a digest-only diagnostic. A matching tombstone returns `Revoked` with empty `PH` and the requested `Filename` and `URL`. This unverified marker does not authenticate a DNS revocation or prove the prior digest. |
+| `func LookupHTTPSKey(domain, selector, algorithm, ph string) (*KeyFileInfo, error)` | Explicitly fetch and validate one `.json` without an SDPP DNS lookup. Use the original key's algorithm and fingerprint; `""` for the algorithm is only for a digest-only diagnostic. A matching tombstone returns `Revoked` with empty `PH` and the requested `Filename` and `URL`. This unverified marker does not authenticate a DNS revocation or prove the prior digest. |
 | `func ValidateLookupKey(body []byte, domain, selector, algorithm, ph string) (*KeyFileInfo, error)` | Apply the same diagnostic checks to a supplied response. For active-key checks use `ValidateKeyFile` or `ValidateHTTPSConfirmation`; both reject tombstones. |
 | `func VerifyLookupRecord(data []byte, filename string) (*Record, error)` | Before a publisher lookup, require exactly one signature with a valid binding and enclosed key. Also check the content digest for an embedded file. A sidecar alone cannot establish content integrity. This offline check does not authorize the domain or contact it. |
 
@@ -155,11 +153,23 @@ Normalize user input with `InputDomain` before calling these functions. Received
 `ph` is canonical padded Base64 of SHA-512 over the 1952 raw ML-DSA-65 or 2592 raw ML-DSA-87 public-key octets only.
 Never hash the PEM, metadata or encoded text. The first 100 bits locate a file, not an identity. For the
 `mldsa87-detached` fixture, `key1._sdpp.example.org` supplies the digest for
-`https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt`:
+`https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.json`. See `https_body` in
+[`sdpp-test-vectors-02.json`](../../fixtures/sdpp-test-vectors-02.json) for the exact bytes.
 
-```text
-v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==
+Serve the generated file unchanged: HTTP 200, `application/json` (parameters allowed), no redirect.
+It is ASCII JSON in exactly this order, with **one terminal LF** and no other whitespace or escapes.
+Here `P` and `PH` stand for the canonical standard padded Base64 key and digest:
+
+```json
+{"v":"SDPP1","d":"example.org","s":"key1","a":"mldsa87","p":"P","ph":"PH"}
 ```
+
+For retirement, append `,"na":SECONDS` before `}` (integer 0–253402300799, matching DNS).
+For revocation at the original URL, omit both `p` and `na` and set `"ph":""`.
+The same strict framing applies offline, to archive copies and to direct confirmation.
+There is no `.txt` or `.pub` fallback. Replace calls to `PublicKeyFile` and `PublicKeyURL` with
+`HTTPSKeyFile` and `HTTPSKeyURL`; DNS alone cannot reconstruct `p`. Update or retire any
+legacy files separately when changing a key's status.
 
 ### 2. Signing (offline)
 
@@ -256,6 +266,8 @@ A matching capture in the latest matching run earns `Verified (DNS + public reco
 warning (`recent`) while the oldest match is less than 30 days old. Without a match the result remains
 `Verified (DNS, 3 resolvers)` unless a requested HTTPS check is made.
 The newest conflicting well-formed capture at that exact URL gives `Unable to verify`; malformed captures are unavailable.
+This includes a different identity, digest, cutoff or tombstone. A well-formed unknown algorithm can
+conflict but cannot authorize; an active copy must still carry a nonempty key matching its full digest.
 Archive caches are separate from DNS and scoped to domain, selector and full fingerprint. A surviving file alone
 cannot establish past authorization. `AddWitnesses` passes `(domain, selector, ph)` to its pointer callback.
 Live DNS revocation always wins. DNSSEC
@@ -263,6 +275,9 @@ skips witnesses. Internet Archive and Arquivo.pt supply raw copies; Perma.cc is 
 Each archive index request asks for the newest nine rows (65,536-byte cap). The library replays
 up to eight newest distinct exact-URL HTTP 200 timestamps, excluding future dates. `Witness.Note`
 flags potentially truncated history when the index reaches the row limit or exceeds the byte cap.
+`ReadWitnessReplay(resp, at)` checks status and any `Memento-Datetime`, and reads identity or gzip
+replays (8192 compressed bytes when visible; 4096 decoded bytes). A custom `WitnessOptions.Get`
+must return decoded file bytes including LF; do not decompress transparent HTTP responses twice.
 
 `CheckWitnesses(ctx, domain, selector, line, pointers, options)` uses the active DNS digest.
 For a DNS revocation use `CheckWitnessesAt(ctx, domain, selector, ph, line, pointers, options)`
@@ -273,15 +288,15 @@ For active records a supplied digest must match DNS.
 `VerifyOptions.Witness` accepts `WitnessOptions{IDs: []string{}}` to disable lookups or `WitnessOptions{MinWitnesses: 2}` to require both archives for the stronger label. Use `LookupProvider` for independent test answers and `WitnessOptions.Get` for recorded replies. Check `Result.WitnessReport`; sign with `WitnessPointers`.
 Up to four unsigned `wit=id:locator` fields fit within the eight-field evidence limit.
 Unknown IDs are preserved but not contacted. The observation dates are not proof of signing time.
-The synthetic `sdpp-witness-cases-02.json` fixture exercises this policy offline.
+The synthetic `sdpp-witness-cases-03.json` fixture exercises this policy offline.
 
 | Signature | Description |
 |---|---|
 | `func VerifyOffline(data, sidecar []byte, filename string) ([]OfflineResult, error)` | Checks the digest and the ML-DSA signature of every record with the enclosed key, without network access; says nothing about domain authorization. An unsigned file gives an empty list; malformed framing (sidecar or embedded block) is an `ErrFormat` error. |
 | `func Verify(data []byte, opts *VerifyOptions) (*Report, error)` | The draft's full verification procedure. The error is only for invalid options (unknown resolver or algorithm, unusable TSA roots); every verification outcome is a status. |
 | `func LookupKey(domain, selector, resolver string) (Answer, error)` | The DNS-over-HTTPS TXT lookup at `DNSName(domain, selector)` with its DNSSEC state: `secure`, `insecure` (only for a proven unsigned delegation) or `indeterminate`. `""` means `cloudflare`. |
-| `func FetchHTTPSKey(domain, selector, ph string) ([]byte, error)` | GETs `HTTPSKeyURL` and returns the untrusted raw body: HTTPS only, no credentials, query or referrer, HTTP 200 `text/plain` of at most 512 octets, following at most one redirect and only one that `RedirectAllowed` accepts. |
-| `func RedirectAllowed(domain, selector, ph string, status int, location string) bool` | True only for status 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<stem>.txt` on the default port (absent or `:443`), without userinfo, query or fragment, where the alternate is `www.<domain>`, or `<domain>` without its leading `www.` label when the rest still has at least two labels. A relative `Location` is resolved against the request URL first. |
+| `func FetchHTTPSKey(domain, selector, ph string) ([]byte, error)` | GETs `HTTPSKeyURL` and returns the untrusted raw body: HTTPS only, no credentials, query or referrer, HTTP 200 `application/json` of at most 4096 octets. Only direct confirmation permits one redirect that `RedirectAllowed` accepts. |
+| `func RedirectAllowed(domain, selector, ph string, status int, location string) bool` | True only for status 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<stem>.json` on the default port (absent or `:443`), without userinfo, query or fragment, where the alternate is `www.<domain>`, or `<domain>` without its leading `www.` label when the rest still has at least two labels. A relative `Location` is resolved against the request URL first. |
 | `func IsVerified(report *Report) bool` | True when the report has at least one record and every record has one of the four `Verified` statuses. |
 
 `Report{Binding string; Records []Result; KeyLookups, HTTPSLookups int}`: `Binding` is `detached` when a sidecar is
@@ -321,7 +336,7 @@ signature (`Invalid`, no lookup) → timestamps (checked against any retirement 
 | `secure` | matching | none needed | `Verified (DNSSEC)` |
 | `insecure` | three matching answers | matching capture (`recent` while the oldest is new) | `Verified (DNS + public record)` |
 | `insecure` | three matching answers | missing, disabled or unavailable; no publisher request | `Verified (DNS, 3 resolvers)` |
-| `insecure` | three matching answers | insufficient archive evidence, consent and matching labeled HTTPS line (optional LF or CRLF) | `Verified (DNS + HTTPS)` |
+| `insecure` | three matching answers | insufficient archive evidence, consent and matching canonical HTTPS JSON with LF | `Verified (DNS + HTTPS)` |
 | `insecure` | three matching answers | newest usable indexed copy differs, or requested HTTPS check fails | `Unable to verify` |
 | `secure` or `insecure` | revoked (`ph=` empty) | never wait for a copy | `Revoked` |
 | `insecure` | disagreement or fewer than three independent answers without a revocation | no fallback | `Unable to verify` |
@@ -398,7 +413,7 @@ roots.
 ```sh
 go vet ./...
 go test ./...                                       # unit tests, every fixture in ../../fixtures, generator check
-go run ./cmd/sdpp-vectors [-root <repository>] [-only <file>[,<file>...]]  # rewrite the fixtures
+go run ./cmd/sdpp-vectors -only sdpp-test-vectors-02.json,sdpp-dns-assurance-cases-02.json
 SDPP_PYTHON=/path/to/python go test -run Interop .  # interoperability with python/sdpp (SDPP_PYTHON_SRC overrides ../../python)
 SDPP_LIVE=1 go test -run Live .                     # live check of https://sdpp.net/examples/dispatch.txt
 ```
@@ -413,9 +428,10 @@ key formats, limits at their exact boundaries, the redirect and HTTPS fetch rule
 `WitnessPointers` on every signing function, DoH responses and DNSSEC opt-out proofs
 (DNSSEC algorithms 8, 13 and 15), `SignFolder`, and timestamp chains with RSA and ML-DSA test TSAs. The generator
 writes its expectations by hand from the draft, never by running this verifier; `cmd/sdpp-vectors` checks that the
-four deterministic fixtures (all but the timestamp example) regenerate byte for byte.
+deterministic fixtures (all but the timestamp example) regenerate byte for byte.
 
-The interoperability tests run `testdata/pyref.py` (key files, files signed by each library in every format,
+The interoperability tests run `testdata/pyref.py` (key files, exact active, retired and revoked JSON
+publications, files signed by each library in every format,
 unsigned and malformed files, timestamp requests and tokens, NSEC3 opt-out proofs) and are skipped unless
 `SDPP_PYTHON` names an interpreter with the dependencies of `python/sdpp` and `python/sdpp/__init__.py` declares
 `__version__ = "0.4.0-preview.9"`. The live test runs only with `SDPP_LIVE=1`, expects `Verified (DNSSEC)` for

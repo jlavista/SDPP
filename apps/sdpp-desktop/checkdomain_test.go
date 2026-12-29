@@ -11,25 +11,15 @@ import (
 	sdpp "github.com/jlavista/SDPP/libraries/go"
 )
 
-func testPublication(t *testing.T, key *sdpp.PrivateKey) (string, string, string, string, string) {
+func testPublication(t *testing.T, key *sdpp.PrivateKey, cutoff ...int64) (string, string, string) {
 	t.Helper()
 	ph, _ := sdpp.KeyFingerprint(key.PublicKey())
-	txt, _ := sdpp.HTTPSKeyURL("example.org", "key1", ph)
-	pub, _ := sdpp.PublicKeyURL("example.org", "key1", ph)
-	body, err := sdpp.HTTPSKeyFile(key.PublicKey(), "example.org", "key1")
+	target, _ := sdpp.HTTPSKeyURL("example.org", "key1", ph)
+	body, err := sdpp.HTTPSKeyFile(key.PublicKey(), "example.org", "key1", cutoff...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return strings.TrimPrefix(txt, "https://example.org"), strings.TrimPrefix(pub, "https://example.org"), txt, pub, strings.TrimSuffix(body, "\n")
-}
-
-func pubFile(t *testing.T, key *sdpp.PrivateKey) string {
-	t.Helper()
-	body, err := sdpp.PublicKeyFile(sdpp.PublicKey(key), "example.org", "key1")
-	if err != nil {
-		t.Fatal(err)
-	}
-	return body
+	return strings.TrimPrefix(target, "https://example.org"), target, body
 }
 
 // rows formats label/value pairs the way check-domain prints them ("" continues the previous row).
@@ -60,7 +50,7 @@ func (g *recordingGet) get(host, path string, limit int) (*getResponse, error) {
 }
 
 func served(body string) *getResponse {
-	return &getResponse{Status: 200, ContentType: "text/plain", CORS: "*", Body: []byte(body)}
+	return &getResponse{Status: 200, ContentType: "application/json", CORS: "*", Body: []byte(body)}
 }
 
 func redirect(location string, cors string) *getResponse {
@@ -70,9 +60,8 @@ func redirect(location string, cors string) *getResponse {
 func TestCheckDomainRetirement(t *testing.T) {
 	const cutoff = 1750000000
 	k := newKey(t, "mldsa87")
-	path, _, target, _, website := testPublication(t, k)
+	path, target, website := testPublication(t, k, cutoff)
 	suffix := fmt.Sprintf("; na=%d", cutoff)
-	website += suffix
 	mockWitnessCapture(t, target, &website)
 	for _, state := range []string{"secure", "insecure"} {
 		for _, delta := range []int64{-1, 0, 1} {
@@ -104,8 +93,7 @@ func TestCheckDomainRetirement(t *testing.T) {
 func TestCheckDomain(t *testing.T) {
 	k := newKey(t, sdpp.AlgorithmMLDSA87)
 	line := keyLine(t, k)
-	txtPath, pubPath, txtURL, pubURL, website := testPublication(t, k)
-	pub := pubFile(t, k)
+	txtPath, txtURL, website := testPublication(t, k)
 	revocation := "v=SDPP1; a=mldsa87; ph="
 	owner, _ := sdpp.DNSName("example.org", "key1")
 	if owner != "key1._sdpp.example.org" {
@@ -114,20 +102,17 @@ func TestCheckDomain(t *testing.T) {
 	other87, other65 := newKey(t, sdpp.AlgorithmMLDSA87), newKey(t, sdpp.AlgorithmMLDSA65)
 	ph := strings.TrimPrefix(line, "v=SDPP1; a=mldsa87; ph=")
 	ready := "example.org (selector \"key1\") is ready: files signed with this ML-DSA-87 key verify as "
-	pubMissing := "Not available (optional): Server returned HTTP 404 (expected HTTP 200). Verifiers do not need it; " +
-		"publishing the Base64 public key here helps tools that audit your setup."
-	needLine := "Not ready: Serve the labeled key record at " + txtURL + " as text/plain with no redirect and at most one final LF."
-	const captureWarning = " For witnesses, avoid redirects and use only an optional final LF."
+	needLine := "Not ready: Serve the JSON key record at " + txtURL + " as application/json with no redirect and exactly one final LF."
+	const okTransport = "HTTP 200, application/json, CORS-readable. "
+	_, _, wrongAlg := testPublication(t, other65)
+	_, _, wrongKey := testPublication(t, other87)
 
 	type expect struct {
 		verdict  string
 		dns      string
 		https    string
-		pub      string
-		pubLevel string
 		requests []string
 	}
-	pubNote := " Verifiers do not use .pub, so signatures still verify; fix or remove this optional file."
 	cases := []struct {
 		name      string
 		state     string
@@ -135,30 +120,15 @@ func TestCheckDomain(t *testing.T) {
 		responses map[string]*getResponse
 		want      expect
 	}{
-		{"pub wrong size", "secure", []string{line}, map[string]*getResponse{"example.org " + pubPath: served(pubFile(t, other65))}, expect{
-			verdict: "Ready (DNSSEC)",
-			pub:     "sdpp: public key algorithm mismatch" + pubNote,
+		{"DNSSEC needs no website", "secure", []string{line}, nil, expect{verdict: "Ready (DNSSEC)", requests: []string{}}},
+		{"other algorithm", "insecure", []string{line}, map[string]*getResponse{"example.org " + txtPath: served(wrongAlg)}, expect{
+			verdict: needLine, https: okTransport + "sdpp: public key algorithm mismatch",
 		}},
-		{"pub of another key", "secure", []string{line}, map[string]*getResponse{"example.org " + pubPath: served(pubFile(t, other87))}, expect{
-			verdict: "Ready (DNSSEC)",
-			pub:     "sdpp: public key hash mismatch" + pubNote,
+		{"other key", "insecure", []string{line}, map[string]*getResponse{"example.org " + txtPath: served(wrongKey)}, expect{
+			verdict: needLine, https: okTransport + "sdpp: public key hash mismatch",
 		}},
-		{"pub not Base64", "secure", []string{line}, map[string]*getResponse{"example.org " + pubPath: served("not a key\n")}, expect{
-			verdict: "Ready (DNSSEC)",
-			pub:     "Malformed SDPP public key file" + pubNote,
-		}},
-		{"pub missing", "secure", []string{line}, nil, expect{verdict: "Ready (DNSSEC)", pub: pubMissing, requests: []string{"example.org " + pubPath}}},
-		{"pub not text/plain", "secure", []string{line}, map[string]*getResponse{
-			"example.org " + pubPath: {Status: 200, ContentType: "application/x-mspublisher", CORS: "*", Body: []byte(pub)}}, expect{
-			verdict:  "Ready (DNSSEC)",
-			pub:      "Present; its SHA-512 equals ph (ML-DSA-87 public key).",
-			pubLevel: "ok",
-		}},
-		{"line with CRLF", "insecure", []string{line}, map[string]*getResponse{"example.org " + txtPath: served(website + "\r\n")}, expect{
-			verdict:  needLine,
-			https:    "HTTP 200, text/plain, CORS-readable. The labeled file matches DNS." + captureWarning,
-			pub:      pubMissing,
-			requests: []string{"example.org " + txtPath, "example.org " + pubPath},
+		{"line with CRLF", "insecure", []string{line}, map[string]*getResponse{"example.org " + txtPath: served(strings.TrimSuffix(website, "\n") + "\r\n")}, expect{
+			verdict: needLine, https: okTransport + "Malformed SDPP public key file", requests: []string{"example.org " + txtPath},
 		}},
 		{"line missing", "insecure", []string{line}, nil, expect{
 			verdict: needLine,
@@ -166,54 +136,34 @@ func TestCheckDomain(t *testing.T) {
 		}},
 		{"line differs", "insecure", []string{line}, map[string]*getResponse{"example.org " + txtPath: served(keyLine(t, other87))}, expect{
 			verdict: needLine,
-			https:   "HTTP 200, text/plain, CORS-readable. Malformed SDPP public key file",
+			https:   okTransport + "Malformed SDPP public key file",
 		}},
-		{"line too long", "insecure", []string{line}, map[string]*getResponse{"example.org " + txtPath: served(website + strings.Repeat(" ", 513))}, expect{
-			https: "Response exceeds the 512-octet limit for the key record line.",
+		{"line too long", "insecure", []string{line}, map[string]*getResponse{"example.org " + txtPath: served(website + strings.Repeat(" ", 4097-len(website)))}, expect{
+			https: "Response exceeds the 4096-octet limit for the JSON key record.",
 		}},
 		{"line as text/html", "insecure", []string{line}, map[string]*getResponse{
 			"example.org " + txtPath: {Status: 200, ContentType: "text/html", CORS: "*", Body: []byte(website)}}, expect{
-			https: "Content-Type was text/html (expected text/plain).",
+			https: "Content-Type was text/html (expected application/json).",
 		}},
 		{"line without CORS", "insecure", []string{line}, map[string]*getResponse{
-			"example.org " + txtPath: {Status: 200, ContentType: "text/plain", Body: []byte(website)}}, expect{
-			https: "HTTP 200, text/plain. Browser checks need Access-Control-Allow-Origin: *. The labeled file matches DNS.",
+			"example.org " + txtPath: {Status: 200, ContentType: "application/json", Body: []byte(website)}}, expect{
+			https: "HTTP 200, application/json. Browser checks need Access-Control-Allow-Origin: *. The JSON file matches DNS.",
 		}},
-		{"allowed redirect", "insecure", []string{line}, map[string]*getResponse{
+		{"no publication redirect", "insecure", []string{line}, map[string]*getResponse{
 			"example.org " + txtPath:     redirect("https://www.example.org"+txtPath, "*"),
-			"www.example.org " + txtPath: served(website + "\n"),
-			"example.org " + pubPath:     redirect(pubPath, "*"),
+			"www.example.org " + txtPath: served(website),
 		}, expect{
-			verdict: needLine,
-			https: "HTTP 200, text/plain, CORS-readable. The labeled file matches DNS (after an allowed redirect to " +
-				"https://www.example.org" + txtPath + ")." + captureWarning,
-			pub:      "Not available (optional): Redirected to " + pubURL + "; only one redirect to the same path on www.example.org is allowed. Verifiers do not need it; publishing the Base64 public key here helps tools that audit your setup.",
-			requests: []string{"example.org " + txtPath, "www.example.org " + txtPath, "example.org " + pubPath},
+			verdict:  needLine,
+			https:    "Serve the key record at the exact HTTPS URL without redirects.",
+			requests: []string{"example.org " + txtPath},
 		}},
 		{"redirect to another host", "insecure", []string{line}, map[string]*getResponse{
 			"example.org " + txtPath: redirect("https://cdn.example.net"+txtPath, "*")}, expect{
-			https: "Redirected to https://cdn.example.net" + txtPath + "; only one redirect to the same path on www.example.org is allowed.",
-		}},
-		{"redirect without CORS", "insecure", []string{line}, map[string]*getResponse{
-			"example.org " + txtPath: redirect("https://www.example.org"+txtPath, "")}, expect{
-			https: "The redirect from example.org lacks the header Access-Control-Allow-Origin: *, so browsers cannot follow it.",
-		}},
-		{"two redirects", "insecure", []string{line}, map[string]*getResponse{
-			"example.org " + txtPath:     redirect("https://www.example.org"+txtPath, "*"),
-			"www.example.org " + txtPath: redirect("https://example.org"+txtPath, "*")}, expect{
-			https: "Redirected again, to " + txtURL + "; only one redirect to the same path on www.example.org is allowed.",
-		}},
-		{"pub redirect to www", "secure", []string{line}, map[string]*getResponse{
-			"example.org " + pubPath:     redirect("HTTPS://WWW.Example.ORG"+pubPath, "*"),
-			"www.example.org " + pubPath: served(pub)}, expect{
-			verdict:  "Ready (DNSSEC)",
-			pub:      "Present; its SHA-512 equals ph (ML-DSA-87 public key).",
-			requests: []string{"example.org " + pubPath, "www.example.org " + pubPath},
+			https: "Serve the key record at the exact HTTPS URL without redirects.",
 		}},
 		{"revoked, DNSSEC", "secure", []string{revocation}, nil, expect{
 			verdict:  "Revoked",
 			dns:      "DNSSEC authenticated (AD=1). The key record revokes the selector (empty ph=).",
-			pub:      "Not checked: there is no active key record.",
 			requests: []string{},
 		}},
 		{"revoked despite website copy", "insecure", []string{revocation}, map[string]*getResponse{"example.org " + txtPath: served(revocation + "\n")}, expect{
@@ -275,14 +225,10 @@ func TestCheckDomain(t *testing.T) {
 			if r.Ready != strings.HasPrefix(r.Verdict, "Ready (") || r.Revoked != (r.Verdict == "Revoked") {
 				t.Errorf("ready %v, revoked %v for %q", r.Ready, r.Revoked, r.Verdict)
 			}
-			for _, f := range []struct{ what, got, want string }{{"dns", r.DNS.Summary, c.want.dns}, {"https", r.HTTPS.Summary, c.want.https},
-				{"pub", r.Pub.Summary, c.want.pub}} {
+			for _, f := range []struct{ what, got, want string }{{"dns", r.DNS.Summary, c.want.dns}, {"https", r.HTTPS.Summary, c.want.https}} {
 				if f.want != "" && f.got != f.want {
 					t.Errorf("%s: %q\nwant %q", f.what, f.got, f.want)
 				}
-			}
-			if c.want.pubLevel != "" && r.Pub.Level != c.want.pubLevel {
-				t.Errorf("pub level %q, want %q", r.Pub.Level, c.want.pubLevel)
 			}
 			if c.want.requests != nil && !slices.Equal(g.requests, c.want.requests) {
 				t.Errorf("requests %v, want %v", g.requests, c.want.requests)
@@ -293,7 +239,7 @@ func TestCheckDomain(t *testing.T) {
 	// The command: exit codes, the human report and the JSON report.
 	z := newZone("secure")
 	z.publish(t, "example.org", "key1", line)
-	fakeCheck(t, z, publisher{pubPath: pub})
+	fakeCheck(t, z, publisher{})
 	code, out, errs := runCLI(t, "", "check-domain", " Example.ORG. ", "KEY1")
 	want := "example.org, selector \"key1\"\n" + rows(
 		"Verdict", "Ready (DNSSEC)",
@@ -301,12 +247,10 @@ func TestCheckDomain(t *testing.T) {
 		"DNS record", owner+" (resolver: cloudflare)",
 		"", "DNSSEC authenticated (AD=1). One well-formed key record for ML-DSA-87.",
 		"", line,
-		"HTTPS line", txtURL,
+		"HTTPS JSON", txtURL,
 		"", "Not required: DNSSEC already authenticates the key record. Verifiers never contact your server on this path.",
-		"Public key", pubURL,
-		"", "Present; its SHA-512 equals ph (ML-DSA-87 public key).",
 		"To revoke", "replace the DNS key record with: "+revocation,
-		"Original ph", ph, "Website", "at the original .txt URL: v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=",
+		"Original ph", ph, "Website", `at the original .json URL: {"v":"SDPP1","d":"example.org","s":"key1","a":"mldsa87","ph":""}`,
 		"Domain age", "unavailable (network disabled in tests)") +
 		"\nDomain age is informational: it never changes the verdict above.\n"
 	if code != 0 || out != want || errs != "" {
@@ -316,29 +260,26 @@ func TestCheckDomain(t *testing.T) {
 	var raw json.RawMessage
 	code, _ = runJSON(t, &raw, "check-domain", "example.org", "key1", "--resolver", "quad9", "--json")
 	checkKeys(t, "check-domain --json", raw, "domain", "selector", "resolver", "verdict", "ready", "revoked", "summary", "dns", "https",
-		"pub", "revocation_record", "registration", "ph", "https_revocation", "not_after", "retired")
+		"revocation_record", "registration", "ph", "https_revocation", "not_after", "retired")
 	var top map[string]json.RawMessage
 	json.Unmarshal(raw, &top)
 	checkKeys(t, "check-domain dns", top["dns"], "name", "state", "txt", "record", "algorithm", "revoked", "level", "summary")
-	for _, f := range []string{"https", "pub"} {
-		checkKeys(t, "check-domain "+f, top[f], "url", "checked", "ok", "status", "content_type", "redirected_to", "level", "summary", "hint")
-	}
+	checkKeys(t, "check-domain https", top["https"], "url", "checked", "ok", "status", "content_type", "redirected_to", "level", "summary", "hint")
 	var res checkDomainResult
 	json.Unmarshal(raw, &res)
 	if code != 0 || !res.Ready || res.Resolver != "quad9" || deref(res.DNS.State) != "secure" || deref(res.DNS.Algorithm) != "mldsa87" ||
-		res.DNS.Level != "ok" || res.HTTPS.Checked || res.HTTPS.Level != "ok" || !res.Pub.Checked || !res.Pub.OK || res.Pub.Status == nil ||
-		*res.Pub.Status != 200 || deref(res.RevocationRecord) != revocation {
+		res.DNS.Level != "ok" || res.HTTPS.Checked || res.HTTPS.Level != "ok" || deref(res.RevocationRecord) != revocation {
 		t.Errorf("check-domain --json: exit %d\n%s", code, raw)
 	}
 
 	z.state = "insecure"
 	code, out, _ = runCLI(t, "", "check-domain", "example.org", "key1")
 	if code != 1 || !strings.Contains(out, "  Verdict      "+needLine) || !strings.Contains(out, "No usable capture") ||
-		!strings.Contains(out, rows("HTTPS line", txtURL, "", "Server returned HTTP 404 (expected HTTP 200).", "",
-			"Publish the key record line at "+txtPath+".", "Public key", pubURL)) {
+		!strings.Contains(out, rows("HTTPS JSON", txtURL, "", "Server returned HTTP 404 (expected HTTP 200).", "",
+			"Publish the JSON key record at "+txtPath+".")) {
 		t.Errorf("not ready: exit %d\n%s", code, out)
 	}
-	fakeCheck(t, z, publisher{txtPath: website + "\n", pubPath: pub})
+	fakeCheck(t, z, publisher{txtPath: website})
 	code, out, _ = runCLI(t, "", "check-domain", "example.org", "key1")
 	if code != 1 || !strings.Contains(out, "Not ready: Confirm a matching witness capture") ||
 		!strings.Contains(out, rows("To revoke", "replace the DNS key record with: "+revocation)) {
@@ -367,7 +308,7 @@ func TestCheckDomain(t *testing.T) {
 	}
 }
 
-func TestPublicIPAndOptionalPubWarning(t *testing.T) {
+func TestPublicIP(t *testing.T) {
 	// IPv6 outside 2000::/3 and special-use IPv4/IPv6 ranges must be rejected.
 	for _, raw := range []string{
 		"fc00::1", "fd12:3456::1", "3fff::1", "fe80::1", "4000::1", "6000::1", "1000::1",
@@ -391,24 +332,4 @@ func TestPublicIPAndOptionalPubWarning(t *testing.T) {
 		}
 	}
 
-	// A bad optional .pub on a DNSSEC-valid domain reports a warning, stays Ready (DNSSEC), and never
-	// claims verifiers cannot confirm the domain.
-	k := newKey(t, sdpp.AlgorithmMLDSA87)
-	other := newKey(t, sdpp.AlgorithmMLDSA87)
-	line := keyLine(t, k)
-	_, pubPath, _, _, _ := testPublication(t, k)
-	g := &recordingGet{responses: map[string]*getResponse{"example.org " + pubPath: served(pubFile(t, other))}}
-	lookup := func(domain, selector, resolver string) (sdpp.Answer, error) {
-		return sdpp.Answer{TXT: []string{line}, State: "secure"}, nil
-	}
-	r, err := checkDomain("example.org", "key1", "", domainCheckOptions{}, lookup, g.get, signalFetch{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !r.Ready || r.Verdict != "Ready (DNSSEC)" || r.Pub.Level != "warning" {
-		t.Fatalf("bad optional .pub: ready=%v verdict=%q pubLevel=%q", r.Ready, r.Verdict, r.Pub.Level)
-	}
-	if strings.Contains(strings.ToLower(r.Summary), "cannot confirm") || strings.Contains(strings.ToLower(r.Pub.Summary), "cannot confirm") {
-		t.Fatalf("bad optional .pub falsely says verifiers cannot confirm: summary=%q pub=%q", r.Summary, r.Pub.Summary)
-	}
 }

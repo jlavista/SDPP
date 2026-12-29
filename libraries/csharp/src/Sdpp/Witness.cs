@@ -6,7 +6,8 @@ using System.Text.RegularExpressions;
 namespace Sdpp;
 
 /// <summary>Witness selection. <c>Threshold</c> is the age in seconds below which a public record is
-/// <c>Recent</c>; it never changes the status.</summary>
+/// <c>Recent</c>; it never changes the status. A custom <c>Get</c> transport must reject redirects and
+/// require HTTP 200 and application/json for replays, and return decoded bytes.</summary>
 public sealed record WitnessOptions(IReadOnlyList<string>? Ids = null, int MinWitnesses = 1, long Threshold = 2592000,
     Func<string, int, long?, byte[]>? Get = null)
 {
@@ -88,7 +89,8 @@ internal static class KeyWitness
             (!DateTimeOffset.TryParseExact(string.Join(",", dates), "r", CultureInfo.InvariantCulture, DateTimeStyles.None,
                 out var date) || date.ToUnixTimeSeconds() != at))
             throw new SdppDiscoveryException("Replay date differs from index");
-        return Doh.ResponseBytes(res, null, limit, deadline, cts.Token, at is null ? Oversize : null);
+        return Doh.ResponseBytes(res, at is null ? null : "application/json", limit, deadline, cts.Token,
+            at is null ? Oversize : null, gzipWireLimit: at is null ? null : 8192);
     }
 
     private static (IEnumerable<(long At, string Stamp)> Stamps, bool Truncated) Dates(
@@ -161,7 +163,7 @@ internal static class KeyWitness
                 catch (SdppFormatException) { continue; }
             }
         }
-        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or
+        catch (Exception ex) when (ex is HttpRequestException or OperationCanceledException or IOException or InvalidDataException or
             TimeoutException or SdppDiscoveryException or JsonException or DecoderFallbackException)
         {
             note = "Capture unavailable: " + ex.Message;

@@ -88,13 +88,15 @@ final class SdppPublication {
              (str_ends_with($next, 'ph=') && str_starts_with($previous, $next)));
     }
 
-    /** One ASCII file with at most one final LF. CRLF is only for direct HTTPS .txt confirmation. */
-    public static function read(string $body, string $ext, ?string $domain = null, ?string $selector = null): array {
-        if (!in_array($ext, ['txt', 'pub'], true) || strlen($body) > ($ext === 'txt' ? 512 : 4096) ||
-            !preg_match('~\A(v=SDPP1; d=([a-z0-9.-]+); s=([a-z0-9-]+); a=(mldsa87|mldsa65); ([^\r\n]+))\n?\z~', $body, $m)) {
-            throw new InvalidArgumentException('Malformed labeled public file.');
+    /** Match bytes, not decoded JSON: member order, escaping, number spelling and final LF are significant. */
+    public static function read(string $body, ?string $domain = null, ?string $selector = null): array {
+        if (strlen($body) > 4096 || !preg_match(
+            '~\A\{"v":"SDPP1","d":"([a-z0-9.-]+)","s":"([a-z0-9-]+)","a":"(mldsa87|mldsa65)",' .
+            '(?:"p":"([A-Za-z0-9+/]+={0,2})","ph":"([A-Za-z0-9+/]{86}==)"(?:,"na":(0|[1-9][0-9]{0,11}))?|"ph":"")\}\n\z~',
+            $body, $m)) {
+            throw new InvalidArgumentException('Malformed publisher JSON record.');
         }
-        [, $line, $d, $s, $a, $payload] = $m;
+        [, $d, $s, $a] = $m;
         self::checkOwner($d, $s);
         if ($domain !== null && $domain !== $d) {
             throw new InvalidArgumentException('Domain mismatch.');
@@ -102,30 +104,51 @@ final class SdppPublication {
         if ($selector !== null && $selector !== $s) {
             throw new InvalidArgumentException('Selector mismatch.');
         }
-        if ($ext === 'pub') {
-            if (!str_starts_with($payload, 'p=')) {
-                throw new InvalidArgumentException('Malformed public key.');
-            }
-            $ph = self::fingerprint(self::decode(substr($payload, 2), $a === 'mldsa87' ? 2592 : 1952));
-            return compact('d', 's', 'a', 'line', 'ph');
+        $ph = $m[5] ?? '';
+        if ($ph !== '' && !hash_equals($ph, self::fingerprint(self::decode($m[4], $a === 'mldsa87' ? 2592 : 1952)))) {
+            throw new InvalidArgumentException('Public key hash mismatch.');
         }
-        $dns = "v=SDPP1; a=$a; $payload";
+        $dns = "v=SDPP1; a=$a; ph=$ph" . (isset($m[6]) ? '; na=' . $m[6] : '');
         if (!self::validDns($dns)) {
             throw new InvalidArgumentException('Malformed key record.');
         }
-        $ph = substr(explode(';', $payload, 2)[0], 3);
+        $line = substr($body, 0, -1);
         return compact('d', 's', 'a', 'line', 'ph', 'dns');
     }
 
-    private static function publicKey(string $body, array $record): string {
-        $pub = self::read($body, 'pub', $record['d'], $record['s']);
-        if ($pub['a'] !== $record['a']) {
-            throw new InvalidArgumentException('Public key algorithm mismatch.');
+    /** Preview 9 stored lines only. An absent public key reserves its name but cannot produce JSON. */
+    private static function legacy(array $entry): array {
+        ['d' => $d, 's' => $s] = $entry;
+        self::checkOwner($d, $s);
+        $entry += ['pub' => ''];
+        $prefix = "v=SDPP1; d=$d; s=$s; ";
+        if (!is_string($entry['txt'] ?? null) || !is_string($entry['pub']) ||
+            !str_starts_with($entry['txt'], $prefix) || strlen($entry['pub']) > 4096) {
+            throw new InvalidArgumentException('Malformed legacy publication.');
         }
-        if (!hash_equals($record['ph'], $pub['ph'])) {
-            throw new InvalidArgumentException('Public key hash mismatch.');
+        $dns = 'v=SDPP1; ' . substr($entry['txt'], strlen($prefix));
+        if (!self::validDns($dns) || !preg_match(self::DNS, $dns, $m)) {
+            throw new InvalidArgumentException('Malformed legacy DNS record.');
         }
-        return $pub['line'];
+        $a = $m[1];
+        $ph = $m[2] ?? '';
+        if ($entry['pub'] === '' && $ph !== '') {
+            return ['dns' => $dns, 'ph' => $ph, 'line' => ''];
+        }
+        $fields = compact('d', 's', 'a');
+        if ($entry['pub'] !== '') {
+            $keyPrefix = $prefix . "a=$a; p=";
+            if ($ph === '' || !str_starts_with($entry['pub'], $keyPrefix)) {
+                throw new InvalidArgumentException('Inconsistent legacy public key.');
+            }
+            $fields['p'] = substr($entry['pub'], strlen($keyPrefix));
+        }
+        $fields['ph'] = $ph;
+        if (isset($m[3])) {
+            $fields['na'] = (int) $m[3];
+        }
+        $line = json_encode(['v' => 'SDPP1'] + $fields, JSON_UNESCAPED_SLASHES);
+        return self::read($line . "\n", $d, $s);
     }
 
     /** Index one domain, rejecting malformed persisted settings, ambiguous paths and selector relabeling. */
@@ -133,27 +156,32 @@ final class SdppPublication {
         $index = [];
         foreach ($entries as $name => $entry) {
             if (!is_array($entry) || ($entry['d'] ?? null) !== $domain || ($entry['s'] ?? null) !== (string) $name ||
-                !is_string($entry['ph'] ?? null) || !is_string($entry['txt'] ?? null) || !is_string($entry['pub'] ?? null)) {
+                !is_string($entry['ph'] ?? null)) {
                 throw new InvalidArgumentException('Stored domain or selector mismatch. Cannot relabel existing records.');
             }
-            $record = self::read($entry['txt'], 'txt', $domain, (string) $name);
-            if ($record['line'] !== $entry['txt'] || ($record['ph'] !== '' && $record['ph'] !== $entry['ph']) ||
-                ($entry['pub'] !== '' && self::publicKey($entry['pub'], $record) !== $entry['pub'])) {
+            if (array_key_exists('json', $entry)) {
+                if (!is_string($entry['json']) || array_key_exists('txt', $entry) || array_key_exists('pub', $entry)) {
+                    throw new InvalidArgumentException('Ambiguous stored key record.');
+                }
+                $record = self::read($entry['json'] . "\n", $domain, (string) $name);
+            } else {
+                $record = self::legacy($entry);
+            }
+            if ($record['ph'] !== '' && $record['ph'] !== $entry['ph']) {
                 throw new InvalidArgumentException('Inconsistent stored key record.');
             }
             $stem = self::stem($entry['ph']);
             if (isset($index[$stem])) {
-                throw new InvalidArgumentException("Conflicting records at $stem.txt.");
+                throw new InvalidArgumentException("Conflicting records at $stem.json.");
             }
-            $index[$stem] = ['dns' => $record['dns']] + $entry;
+            $index[$stem] = ['dns' => $record['dns'], 'json' => $record['line']] + $entry;
         }
         return $index;
     }
 
-    public static function merge(array $entries, string $d, string $s, string $txt, string $pub): array {
-        self::checkOwner($d, $s);
+    public static function merge(array $entries, string $d, string $s, string $body): array {
         $index = self::index($entries, $d);
-        $record = self::read($txt, 'txt', $d, $s);
+        $record = self::read($body, $d, $s);
         $old = $entries[$s] ?? null;
         if ($old && !self::canUpdate($index[self::stem($old['ph'])]['dns'], $record['dns'])) {
             throw new InvalidArgumentException('Selector already in use. Do not replace the key or change a cutoff; use a fresh selector.');
@@ -164,41 +192,47 @@ final class SdppPublication {
         }
         $stem = self::stem($ph);
         if (isset($index[$stem]) && $index[$stem]['s'] !== $s) {
-            throw new InvalidArgumentException("Conflicting selectors or digests at $stem.txt.");
+            throw new InvalidArgumentException("Conflicting selectors or digests at $stem.json.");
         }
-        $txt = $record['line'];
-        if ($record['ph'] === '') {
-            if ($pub !== '' && $pub !== $old['pub']) {
-                throw new InvalidArgumentException('Omit the public key when revoking.');
-            }
-            $pub = '';
-        } elseif ($pub === '' || $pub === ($old['pub'] ?? null)) {
-            $pub = $old['pub'] ?? '';
-        } else {
-            $pub = self::publicKey($pub, $record);
-        }
-        $entries[$s] = compact('d', 's', 'ph', 'txt', 'pub');
+        $json = $record['line'];
+        $entries[$s] = compact('d', 's', 'ph', 'json');
         return $entries;
     }
 
-    public static function dns(array $entries, string $domain, string $selector): string {
+    private static function field(array $entries, string $domain, string $selector, string $field): string {
         if (!isset($entries[$selector])) {
             return '';
         }
         try {
             $index = self::index($entries, $domain);
-            return $index[self::stem($entries[$selector]['ph'])]['dns'];
+            return $index[self::stem($entries[$selector]['ph'])][$field];
         } catch (InvalidArgumentException $e) {
             return '';
         }
     }
 
-    public static function body(array $entries, string $host, string $stem, string $ext): ?string {
-        if (!preg_match('/^[a-z2-7]{4}(?:-[a-z2-7]{4}){4}$/D', $stem) || !in_array($ext, ['txt', 'pub'], true)) {
+    public static function dns(array $entries, string $domain, string $selector): string {
+        return self::field($entries, $domain, $selector, 'dns');
+    }
+
+    public static function jsonLine(array $entries, string $domain, string $selector): string {
+        return self::field($entries, $domain, $selector, 'json');
+    }
+
+    /** HTML forms submit textarea line breaks as CRLF. Never normalize downloaded files. */
+    public static function formBody(string $value): string {
+        if (str_ends_with($value, "\r\n")) {
+            return substr($value, 0, -2) . "\n";
+        }
+        return str_ends_with($value, "\n") ? $value : $value . "\n";
+    }
+
+    public static function body(array $entries, string $host, string $stem): ?string {
+        if (!preg_match('/^[a-z2-7]{4}(?:-[a-z2-7]{4}){4}$/D', $stem)) {
             return null;
         }
         try {
-            $line = self::index($entries, $host)[$stem][$ext] ?? '';
+            $line = self::index($entries, $host)[$stem]['json'] ?? '';
             return $line !== '' ? $line . "\n" : null;
         } catch (InvalidArgumentException $e) {
             return null;

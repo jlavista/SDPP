@@ -171,7 +171,7 @@ public final class VerifyOptions {
 
         /**
          * Explicitly permit publisher confirmation (off by default). The callback returns the body of
-         * {@code https://<domain>/.well-known/sdpp/<hash-stem>.txt}; throwing or returning null means unavailable.
+         * {@code https://<domain>/.well-known/sdpp/<hash-stem>.json}; throwing or returning null means unavailable.
          */
         public Builder fetchHttpsKey(HttpsFetcher fetchHttpsKey) {
             this.fetchHttpsKey = fetchHttpsKey;

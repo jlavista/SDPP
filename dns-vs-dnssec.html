@@ -47,7 +47,7 @@
               <thead><tr><th scope="col">Requirement</th><th scope="col">DNSSEC (recommended)</th><th scope="col">Unsigned DNS</th></tr></thead>
               <tbody>
                 <tr><th scope="row">Key authorization</th><td>Authenticated DNS TXT record</td><td>Matching TXT answers from three independent resolvers</td></tr>
-                <tr><th scope="row">Public HTTPS files</th><td>Not required</td><td>Matching key record</td></tr>
+                <tr><th scope="row">Public HTTPS file</th><td>Not required</td><td>Matching JSON key record</td></tr>
                 <tr><th scope="row">Witness</th><td>Not required</td><td>Confirm an independent capture for each key</td></tr>
                 <tr><th scope="row">Publish the document</th><td>No</td><td>No</td></tr>
                 <tr><th scope="row">Check past domain authorization offline</th><td>Yes, with a saved chain and trusted joint timestamp</td><td>No. The signature and file integrity can still be checked.</td></tr>
@@ -68,13 +68,13 @@
           <ol>
             <li><strong>Establish that the delegation is unsigned.</strong> A missing signature alone is not enough.</li>
             <li><strong>Require agreement.</strong> The verifier uses <a href="https://www.rfc-editor.org/rfc/rfc8484">DNS over HTTPS (DoH)</a> and requires the same key record from three independently operated resolvers. DoH protects the connection to each resolver, not the origin of the answer. A fourth can replace one unavailable service, never a conflicting answer. The resolvers can still share a compromised source.</li>
-            <li><strong>Publish a labeled record over HTTPS.</strong> The domain adds its name and selector to the DNS record and serves it at <code>https://example.org/.well-known/sdpp/&lt;stem&gt;.txt</code>. The stem uses the first 100 bits of the key fingerprint in lowercase Base32 grouped in fours. The verifier compares the full fingerprint with DNS and the key in the signature. It does not need to download the public key from the domain.</li>
+            <li><strong>Publish a JSON record over HTTPS.</strong> The domain serves its public key, fingerprint, identity and any retirement cutoff at <code>https://example.org/.well-known/sdpp/&lt;stem&gt;.json</code>. The stem uses the first 100 bits of the key fingerprint in lowercase Base32 grouped in fours. The verifier compares the full fingerprint with DNS and the key in the signature. It does not need to contact the publisher to read an archive copy.</li>
             <li><strong>Confirm a witness capture.</strong> Before using the key, check that an independent archive saved the exact HTTPS URL, date and matching bytes. Request another capture after any record change, including retirement or revocation.</li>
           </ol>
         </section>
         <section>
           <h2 id="privacy" tabindex="-1">Why ask a witness instead of the domain?</h2>
-          <p>Fetching the hash-named <code>.txt</code> directly tells the clinic your IP address, which selector you checked and when. A witness retrieves the public record over HTTPS and saves a dated copy. The reader can compare the copy without telling the clinic each time someone checks a letter.</p>
+          <p>Fetching the <code>.json</code> file directly tells the clinic your IP address, which key you checked and when. A witness retrieves the public record over HTTPS and saves a dated copy. The reader can compare the copy without telling the clinic each time someone checks a letter.</p>
           <p>For unsigned DNS this browser compares records from the <a href="https://web.archive.org/">Internet Archive's Wayback Machine</a>, <a href="https://arquivo.pt/">Arquivo.pt</a> and <a href="https://perma.cc/">Perma.cc</a> via the SDPP archive relay. A date or link alone does not confirm the bytes. <a href="./privacy.html">See what each service receives</a>.</p>
           <p>For unsigned DNS, readers check witnesses by default. A matching capture gives <strong>Verified (DNS + public record)</strong>, with a new-key warning while the oldest one is less than 30 days old. A conflicting newest copy stops verification. Without a matching capture, the result reports only the three-resolver agreement. You can explicitly allow direct HTTPS confirmation.</p>
           <p>A matching capture gives independent, dated evidence that the domain served that key record. It makes a later denial easier to challenge. It does not date the document, authenticate past DNS answers or prove who used a private key. Archives may omit or remove captures; they do not provide a complete timeline.</p>

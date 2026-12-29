@@ -3,12 +3,12 @@
 import { bytesToHex, hexToBytes } from '@noble/hashes/utils.js';
 import {
   archivalImprintInput, base64, digest, DiscoveryError, fingerprint, FormatError, from64, httpsKeyUrl, keyRecordLine, octets, owner, parse,
-  httpsRecordLine, parseHttpsRecord, parseKeyRecord, publicKeyLine, publicKeyUrl, redirectAllowed, signingInput, splitLines, utf8, verify, verifySignature,
+  httpsRecordLine, parseHttpsBody, parseKeyRecord, redirectAllowed, signingInput, splitLines, utf8, verify, verifySignature,
   type Algorithm, type Confirm, type DnssecState, type Resolver, type TimeEvidence,
 } from './core';
 import { liveResolver, readPacket, readTxt } from './doh';
 import { assess, type Witness } from './witness';
-import witnessCases from '../fixtures/sdpp-witness-cases-02.json';
+import witnessCases from '../fixtures/sdpp-witness-cases-03.json';
 import { detect, extract } from './embed';
 import { ownerName, referenceVector, testVectors, timestampExample, type TimeEvidenceJson } from './fixtures';
 import { KeyFileError, keyFileLabel, loadKeyFile, loadPrivateKey, publicKeyOf, type PrivateKey } from './keyfile';
@@ -89,7 +89,7 @@ export function generatedSidecar(g: { base_record: string; lines: number; tst_fi
 const short = (text: string) => (text.length > 120 ? `${text.slice(0, 80)}… (${text.length} characters)` : text);
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const failDns = (): never => { throw new Error('Simulated DNS failure'); };
-const noHttps: Confirm = async () => { throw new Error('No publisher HTTPS line in this simulation'); };
+const noHttps: Confirm = async () => { throw new Error('No publisher JSON record in this simulation'); };
 const secureResolver = (txt: string): Resolver => async () => ({ txt: [txt], state: 'secure' });
 const statuses = (records: { status: string }[]) => records.map(r => r.status).join(', ');
 
@@ -148,9 +148,7 @@ export async function runChecks(): Promise<Check[]> {
     await attempt(`${v.id}: DNS owner name`, ownerName(v.dns_owner), () => owner(v.domain, v.selector));
     add(`${v.id}: DNS key record`, v.dns_txt, keyRecordLine(v.algorithm, publicKey));
     add(`${v.id}: HTTPS key URL and body`, `${v.https_url} ${JSON.stringify(v.https_body)}`,
-      `${httpsKeyUrl(v.domain, v.selector, v.key_fingerprint_base64)} ${JSON.stringify(`${httpsRecordLine(v.domain, v.selector, v.dns_txt)}\n`)}`);
-    add(`${v.id}: .pub URL and body`, `${v.pub_url} ${JSON.stringify(v.pub_body)}`,
-      `${publicKeyUrl(v.domain, v.selector, v.key_fingerprint_base64)} ${JSON.stringify(`${publicKeyLine(v.domain, v.selector, publicKey)}\n`)}`);
+      `${httpsKeyUrl(v.domain, v.selector, v.key_fingerprint_base64)} ${JSON.stringify(`${httpsRecordLine(v.domain, v.selector, v.dns_txt, publicKey)}\n`)}`);
     add(`${v.id}: content hash (SHA-512)`, v.content_hash_base64, base64(await digest(content)));
     await attempt(`${v.id}: signing input`, v.signing_input_hex, () => bytesToHex(signingInput(parse(v.record).unsigned, v.binding)));
     const prefix = (line: string) => line.slice(0, line.indexOf('; b=') + 4);
@@ -248,7 +246,7 @@ export async function runChecks(): Promise<Check[]> {
 
   // 3. DNS and HTTPS assurance, and the publisher HTTPS redirect rule.
   group = 'DNS and HTTPS assurance';
-  const assurance = fixtureFile<{ cases?: AssuranceCase[]; redirect_cases?: RedirectCase[]; wire_cases: { id: string; wire_base64: string; expect: string }[] }>('sdpp-dns-assurance-cases-01.json');
+  const assurance = fixtureFile<{ cases?: AssuranceCase[]; redirect_cases?: RedirectCase[]; wire_cases: { id: string; wire_base64: string; expect: string }[] }>('sdpp-dns-assurance-cases-02.json');
   if (!assurance?.wire_cases?.length) add('DNS wire cases', 'present', 'missing');
   for (const c of assurance?.wire_cases ?? []) {
     await attempt(`DoH wire: ${c.id}`, c.expect, async () => {
@@ -302,9 +300,9 @@ export async function runChecks(): Promise<Check[]> {
     const rows: Witness[] = [];
     for (const name of c.captures) {
       const { id, url, status, body, at } = captures.get(name)!;
-      const line = body.endsWith('\n') ? body.slice(0, -1) : body;
-      if ((id === 'ia' || id === 'arquivo' || id === 'perma') && url === witnessCases.url && status === 200 && parseHttpsRecord(line)) {
-        rows.push({ id, observations: [{ at, match: line === witnessCases.https_record, url }], links: [], note: '' });
+      const record = parseHttpsBody(body);
+      if ((id === 'ia' || id === 'arquivo' || id === 'perma') && url === witnessCases.url && status === 200 && record) {
+        rows.push({ id, observations: [{ at, match: record.line === witnessCases.https_record, url }], links: [], note: '' });
       }
     }
     const report = assess(rows, witnessCases.now, c.minWitnesses, witnessCases.threshold);
@@ -318,7 +316,7 @@ export async function runChecks(): Promise<Check[]> {
         const type = c.answers[['Cloudflare', 'Google', 'Quad9', 'DNSSB'].indexOf(id)];
         if (type === 'timeout') return null;
         return { state: type === 'secure' || type === 'indeterminate' ? type : 'insecure',
-          txt: [type === 'changed' ? witnessCases.record : type === 'revoked' ? 'v=SDPP1; a=mldsa87; ph=' : ref.dns_txt] };
+          txt: [type === 'changed' ? parseHttpsBody(witnessCases.captures.changed.body)!.dnsLine : type === 'revoked' ? 'v=SDPP1; a=mldsa87; ph=' : ref.dns_txt] };
       });
       const report = await verify(refContent, refSidecar, { resolve,
         witness: { witnesses: ['arquivo'], get: async () => { contacted = true; return new Uint8Array(); } } });

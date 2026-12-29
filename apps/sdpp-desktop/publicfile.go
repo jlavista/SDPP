@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"errors"
 	"flag"
 	"fmt"
@@ -11,13 +12,28 @@ import (
 	sdpp "github.com/jlavista/SDPP/libraries/go"
 )
 
-// Check both destinations before writing either. Exclusive creation still guards
-// against concurrent writes and collisions between different full fingerprints.
-func checkPublication(dir, domain, selector, txt, pub string) error {
-	for _, path := range []string{txt, pub} {
-		if err := refuseExisting(path); err != nil {
-			return err
-		}
+// Only an export of the same validated key may sit next to its legacy files.
+// These local checks guard allocation; legacy files never supply key material.
+func sameLegacyPublication(data []byte, ext string, f *sdpp.KeyFileInfo) bool {
+	fields, ok := strings.CutPrefix(strings.TrimSuffix(string(data), "\n"),
+		"v=SDPP1; d="+f.Domain+"; s="+f.Selector+"; a="+f.Algorithm+"; ")
+	if !ok || f.Revoked {
+		return false
+	}
+	if ext == ".pub" {
+		return fields == "p="+base64.StdEncoding.EncodeToString(f.PublicKey)
+	}
+	expected := "ph=" + f.PH
+	if f.NotAfter != nil {
+		expected += fmt.Sprintf("; na=%d", *f.NotAfter)
+	}
+	return fields == expected
+}
+
+// Exclusive creation also guards against concurrent writes and stem collisions.
+func checkPublication(dir, domain, selector, record string, export *sdpp.KeyFileInfo) error {
+	if err := refuseExisting(record); err != nil {
+		return err
 	}
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -25,7 +41,7 @@ func checkPublication(dir, domain, selector, txt, pub string) error {
 	}
 	for _, e := range entries {
 		ext := strings.ToLower(filepath.Ext(e.Name()))
-		if !e.Type().IsRegular() || (ext != ".txt" && ext != ".pub" && ext != ".pem") {
+		if !e.Type().IsRegular() || (ext != ".json" && ext != ".pem" && ext != ".txt" && ext != ".pub") {
 			continue
 		}
 		path := filepath.Join(dir, e.Name())
@@ -44,6 +60,17 @@ func checkPublication(dir, domain, selector, txt, pub string) error {
 				continue
 			}
 			d, s = label.Domain, label.Selector
+		} else if ext == ".txt" || ext == ".pub" {
+			if strings.TrimSuffix(filepath.Base(record), ".json")+ext == e.Name() {
+				if export != nil && sameLegacyPublication(data, ext, export) {
+					continue
+				}
+				return fmt.Errorf("conflicting legacy publication at %s", path)
+			}
+			if !strings.HasPrefix(string(data), "v=SDPP1; d="+domain+"; s="+selector+"; a=") {
+				continue
+			}
+			d, s = domain, selector
 		} else {
 			d, s, err = sdpp.PublicFileOwner(data)
 			if err != nil {

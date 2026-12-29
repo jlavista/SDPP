@@ -8,10 +8,10 @@ namespace Sdpp.Tests;
 internal static class Fx
 {
     public const long T = 1795284000;
-    public const string TestVectors = "sdpp-test-vectors-01.json";
+    public const string TestVectors = "sdpp-test-vectors-02.json";
     public const string KeyFileVectors = "sdpp-keyfile-vectors-00.json";
     public const string NegativeVectors = "sdpp-negative-vectors-00.json";
-    public const string DnsCases = "sdpp-dns-assurance-cases-01.json";
+    public const string DnsCases = "sdpp-dns-assurance-cases-02.json";
     public const string TimestampExample = "sdpp-timestamp-example-00.json";
     public const string EmbeddedVectors = "sdpp-embedded-vectors-00.json";
     public const string EvidenceVectors = "sdpp-evidence-vectors-00.json";

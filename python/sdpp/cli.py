@@ -69,13 +69,12 @@ HELP = {
 Usage: sdpp keygen --domain DOMAIN --selector NAME [--alg mldsa87|mldsa65] [--out-dir DIR] [--key FILE]
                    [--passphrase-env NAME] [--insecure-plaintext] [--json]
 
-Creates a new ML-DSA signing key for DOMAIN and writes three new files (it never overwrites one):
+Creates a new ML-DSA signing key for DOMAIN and writes two new files (it never overwrites one):
   NAME.pem  the private key (PKCS#8, encrypted with a passphrase that is asked for twice). Its first
             lines name DOMAIN and NAME, so signing never asks for them
-  STEM.txt  the identified key record including DOMAIN and NAME
-  STEM.pub  the labeled Base64 public key (optional discovery)
+  STEM.json  the public key record including DOMAIN, NAME, the public key and its full digest
 Publish only the printed DNS value at NAME._sdpp.DOMAIN. DNSSEC is recommended and needs no website files.
-For unsigned DNS, serve STEM.txt at https://DOMAIN/.well-known/sdpp/STEM.txt and confirm a matching witness
+For unsigned DNS, serve application/json at https://DOMAIN/.well-known/sdpp/STEM.json and confirm a matching witness
 capture before signing. STEM comes from the first 100 bits of the key digest. Keep the .pem file private.
 
 Options:
@@ -90,7 +89,7 @@ Options:
     "inspect-key": """\
 Usage: sdpp inspect-key FILE [--json]
 
-Read a labeled .txt or .pub file without using its name or contacting any service.
+Read an SDPP public key JSON file without using its name or contacting any service.
 The declared domain, selector and internally consistent key information do not prove authorization.""",
     "lookup-key": """\
 Usage: sdpp lookup-key --domain DOMAIN --selector NAME --ph BASE64 [--json]
@@ -155,7 +154,7 @@ Options:
 Usage: sdpp witness save|status --domain DOMAIN --selector NAME [--witness ia,arquivo,perma]
                    [--ph BASE64] [--min-witnesses 1|2] [--pointer perma:AB12-CD34] [--confirm] [--json]
 
-Save checks the published .txt against DNS. Use --confirm to submit to configured accounts.
+Save checks the published JSON against DNS. Use --confirm to submit to configured accounts.
 If DNS is revoked, provide the original full digest with --ph to locate the tombstone.
 Use --pointer to store a manually checked Perma.cc link on this device.
 Set IA_ACCESS_KEY and IA_SECRET_KEY for Wayback, PERMA_API_KEY for Perma.cc. Without
@@ -607,11 +606,10 @@ def _keygen(args: argparse.Namespace) -> int:
     line = api.dns_txt_record(public)
     ph = core.publication_ph(line)
     stem = api.key_file_stem(ph)
-    txt_path = out_dir / f"{stem}.txt"
-    pub_path = out_dir / f"{stem}.pub"
-    paths = (key_path, txt_path, pub_path)
+    json_path = out_dir / f"{stem}.json"
+    paths = (key_path, json_path)
     if len({os.path.normcase(os.path.abspath(p)) for p in paths}) != len(paths):
-        raise UsageError(f"--key must not be {txt_path} or {pub_path}")
+        raise UsageError(f"--key must not be {json_path}")
     for path in paths:
         _refuse_existing(path)
     passphrase = None
@@ -621,9 +619,8 @@ def _keygen(args: argparse.Namespace) -> int:
         passphrase = _secret("New key passphrase: ")
         if not passphrase or passphrase != _secret("Confirm key passphrase: "):
             raise CliError("Passphrases must be nonempty and match")
-    files = [(key_path, api.export_private_key(key, args.domain, args.selector, passphrase), 0o600)]
-    files += [(txt_path, core.identified_line(args.domain, args.selector, line) + "\n", 0o666),
-              (pub_path, api.public_key_file(public, args.domain, args.selector), 0o666)]
+    files = [(key_path, api.export_private_key(key, args.domain, args.selector, passphrase), 0o600),
+             (json_path, api.https_key_file(public, args.domain, args.selector), 0o666)]
     out_dir.mkdir(parents=True, exist_ok=True)
     written: list[Path] = []
     try:
@@ -638,28 +635,24 @@ def _keygen(args: argparse.Namespace) -> int:
         _warn(f"the private key {key_path} is NOT encrypted (--insecure-plaintext): anyone who can read it can "
               f"sign as {args.domain}")
     https_url = api.https_key_url(args.domain, args.selector, ph)
-    pub_url = api.public_key_url(args.domain, args.selector, ph)
     if args.json:
         _json({"algorithm": args.alg, "domain": args.domain, "selector": args.selector, "dns_name": owner,
-               "dns_txt": line, "https_url": https_url, "https_file": str(txt_path), "pub_url": pub_url,
-               "pub_file": str(pub_path), "private_key": str(key_path), "encrypted": passphrase is not None})
+               "dns_txt": line, "https_url": https_url, "https_file": str(json_path),
+               "private_key": str(key_path), "encrypted": passphrase is not None})
         return 0
     state = "encrypted" if passphrase is not None else "NOT encrypted"
     print(f"Created an {ALGORITHM_INFO[args.alg].display} key (post-quantum signature) for {args.domain}, "
           f"selector {args.selector}:")
     print(f"  {key_path}  private key ({state}): keep it private and backed up, never publish it")
-    print(f"  {txt_path}  key record")
-    print(f"  {pub_path}  public key")
+    print(f"  {json_path}  public key record")
     print()
     print("Use DNSSEC if possible. Never reuse a selector, even after revocation or deletion.")
     print("1. Publish this DNS TXT record:")
     print(f"     Name   {owner}")
     print(f"     Value  {line}")
-    print(f"2. For unsigned DNS, serve {txt_path.name}, unchanged and without redirects, at")
+    print(f"2. For unsigned DNS, serve {json_path.name} unchanged as application/json without redirects at")
     print(f"     {https_url}")
-    print(f"3. Recommended: serve {pub_path.name} at")
-    print(f"     {pub_url}")
-    print("4. For unsigned DNS, request a capture and confirm a matching replay before signing:")
+    print("3. For unsigned DNS, request a capture and confirm a matching replay before signing:")
     print(f"     sdpp witness save --domain {args.domain} --selector {args.selector}")
     print(f"     sdpp witness status --domain {args.domain} --selector {args.selector}")
     return 0
@@ -701,7 +694,7 @@ def _show_key(item: core.PublishedKey, as_json: bool) -> int:
 
 
 def _inspect_key(args):
-    return _show_key(api.inspect_key_file(_read_limited(args.file, core.MAX_PUBLIC_KEY)), args.json)
+    return _show_key(api.inspect_key_file(_read_limited(args.file, core.MAX_HTTPS_KEY)), args.json)
 
 
 def _lookup_key(args):

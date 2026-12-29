@@ -13,8 +13,7 @@ use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Serves /.well-known/sdpp/{stem}.txt and /.well-known/sdpp/{stem}.pub
- * with exact SDPP headers (Content-Type: text/plain and CORS).
+ * Serves /.well-known/sdpp/{stem}.json with CORS.
  */
 final class WellKnownController extends ControllerBase {
   public function __construct(private readonly SdppValidator $validator) {}
@@ -23,17 +22,9 @@ final class WellKnownController extends ControllerBase {
     return new self($container->get('sdpp.validator'));
   }
 
-  public function serveTxt(string $stem, Request $request): Response {
-    return $this->serve($stem, 'txt', $request);
-  }
-
-  public function servePub(string $stem, Request $request): Response {
-    return $this->serve($stem, 'pub', $request);
-  }
-
-  private function serve(string $stem, string $ext, Request $request): Response {
+  public function serve(string $stem, Request $request): Response {
     $headers = [
-      'Content-Type' => 'text/plain; charset=utf-8',
+      'Content-Type' => 'application/json',
       'Access-Control-Allow-Origin' => '*',
       'Access-Control-Allow-Methods' => 'GET, HEAD, OPTIONS',
       'Access-Control-Max-Age' => '86400',
@@ -48,9 +39,9 @@ final class WellKnownController extends ControllerBase {
     $selectors = $config->get('selectors');
     $host = $request->getHost();
     $body = is_array($selectors) && $host === $config->get('domain')
-      ? \SdppPublication::body($selectors, $host, $stem, $ext) : NULL;
+      ? \SdppPublication::body($selectors, $host, $stem) : NULL;
     if ($body === NULL) {
-      return new Response("Not Found\n", 404, $headers + ['Cache-Control' => 'no-store']);
+      return new Response("Not Found\n", 404, ['Content-Type' => 'text/plain', 'Cache-Control' => 'no-store'] + $headers);
     }
 
     // Cache the full representation. Symfony suppresses the body when sending HEAD.

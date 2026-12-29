@@ -130,7 +130,7 @@ describe('key record retirement cutoff (na) builders', () => {
     for (const notAfter of [0, 1790812800, 253402300799]) {
       assert.equal(sdpp.dnsTxtRecord(key, notAfter), `${plain}; na=${notAfter}`);
       assert.equal(sdpp.httpsKeyFile(KEY87, 'example.org', 'key1', notAfter),
-        `${sdpp.httpsKeyFile(KEY87, 'example.org', 'key1').trimEnd()}; na=${notAfter}\n`);
+        sdpp.httpsKeyFile(KEY87, 'example.org', 'key1').replace('}', `,"na":${notAfter}}`));
     }
     for (const notAfter of [-1, 1.5, 253402300800, Number.NaN]) {
       assert.throws(() => sdpp.dnsTxtRecord(key, notAfter), sdpp.FormatError, String(notAfter));

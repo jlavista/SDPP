@@ -1,7 +1,7 @@
-// The reference test vector (fixtures/sdpp-test-vectors-01.json, id `mldsa87-detached`) as a simulated sample for
+// The reference test vector (fixtures/sdpp-test-vectors-02.json, id `mldsa87-detached`) as a simulated sample for
 // the verifier pages. Domain authorization is simulated: no network lookup is made.
 import { hexToBytes } from '@noble/hashes/utils.js';
-import vectorsJson from '../fixtures/sdpp-test-vectors-01.json';
+import vectorsJson from '../fixtures/sdpp-test-vectors-02.json';
 import timeJson from '../fixtures/sdpp-timestamp-example-00.json';
 import { DiscoveryError, utf8, type Resolver } from './core';
 import type { WitnessOptions } from './witness';
@@ -19,8 +19,6 @@ export interface Vector {
   dns_txt: string;
   https_url: string;
   https_body: string;
-  pub_url: string;
-  pub_body: string;
   binding: string;
   time: number;
   source: string | null;

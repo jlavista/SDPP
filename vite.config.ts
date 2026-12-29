@@ -6,13 +6,13 @@ import { defineConfig, type Plugin } from 'vite';
 const SITE = 'https://sdpp.net';
 
 const DRAFTS = new Map([
-  ['SDPPCORE', { prefix: 'core', docname: 'draft-lavista-sdpp-05' }],
-  ['SDPPEVIDENCE', { prefix: 'evidence', docname: 'draft-lavista-sdpp-evidence-04' }],
-  ['SDPPWITNESS', { prefix: 'witness', docname: 'draft-lavista-sdpp-witness-04' }],
-  ['SDPPEMB', { prefix: 'embedded', docname: 'draft-lavista-sdpp-embedded-04' }],
+  ['SDPPCORE', { prefix: 'core', docname: 'draft-lavista-sdpp-06' }],
+  ['SDPPEVIDENCE', { prefix: 'evidence', docname: 'draft-lavista-sdpp-evidence-05' }],
+  ['SDPPWITNESS', { prefix: 'witness', docname: 'draft-lavista-sdpp-witness-05' }],
+  ['SDPPEMB', { prefix: 'embedded', docname: 'draft-lavista-sdpp-embedded-05' }],
 ]);
 
-const DEFAULT_FOOTER_NOTE = 'SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-05) without IETF standard status. Reference code is BSD-3-Clause.';
+const DEFAULT_FOOTER_NOTE = 'SDPP is an individual Internet-Draft proposal (draft-lavista-sdpp-06) without IETF standard status. Reference code is BSD-3-Clause.';
 
 const RESOURCES = [
   ['publishers.html', 'Publishers'],

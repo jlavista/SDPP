@@ -1,7 +1,7 @@
 // Browser network access: DoH transport for web/doh.ts, the publisher HTTPS files under /.well-known/sdpp/ and the
 // public RDAP lookups of the domain age. The Node.js library swaps this module for libraries/node/src/node-network.ts
 // (DoH only).
-import { alternateHost, DiscoveryError, EvidenceError, TransportUnavailable, httpsKeyUrl, MAX_HTTPS_LINE, MAX_LINE, MAX_PUB_FILE, publicKeyUrl, type Confirm } from './core';
+import { alternateHost, DiscoveryError, EvidenceError, TransportUnavailable, httpsKeyUrl, MAX_HTTPS_LINE, MAX_LINE, type Confirm } from './core';
 
 /** Final response URLs a browser accepts for a publisher file: the original or the same path on the alternate host. */
 export function allowedFinalUrls(url: URL, domain: string): string[] {
@@ -78,7 +78,7 @@ export async function fetchBytes(url: URL, mediaType: string | null, limit: numb
   finalUrls?: readonly string[]): Promise<Uint8Array> {
   try {
     const res = await fetch(url, corsOptions(mediaType ?? '*/*', signal, finalUrls ? 'follow' : 'error'));
-    if (finalUrls && !finalUrls.includes(res.url)) {
+    if (finalUrls && (!finalUrls.includes(res.url) || (res.redirected && res.url === url.href))) {
       throw new DiscoveryError(`Redirect from ${url.hostname} to ${res.url} is not allowed`);
     }
     if (res.status !== 200 || (mediaType !== null && mediaTypeOf(res) !== mediaType) || !res.body) {
@@ -105,7 +105,7 @@ export const publisherLine: Confirm = async (domain, selector, ph) => {
   if (!isPublicPublisherHost(url, domain)) {
     throw new DiscoveryError('Publisher HTTPS confirmation requires a public DNS hostname');
   }
-  return fetchBytes(url, 'text/plain', MAX_HTTPS_LINE, AbortSignal.timeout(6000), allowedFinalUrls(url, domain));
+  return fetchBytes(url, 'application/json', MAX_HTTPS_LINE, AbortSignal.timeout(6000), allowedFinalUrls(url, domain));
 };
 
 const PUBLIC_HOST = /^(?=.{4,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z](?:[a-z0-9-]{0,61}[a-z0-9])$/;
@@ -150,7 +150,7 @@ export async function fetchPublicUrl(href: string, limit: number, accept = 'appl
 }
 
 export interface HttpsCheck {
-  /** HTTP 200, text/plain, CORS-readable, within the size limit and from an allowed URL. */
+  /** HTTP 200, application/json, CORS-readable, within the size limit and at the original URL. */
   ok: boolean;
   url: string;
   /** The final URL when the server redirected. */
@@ -162,60 +162,52 @@ export interface HttpsCheck {
   hint?: string;
 }
 
-async function inspectFile(url: URL, domain: string, limit: number, what: string, textPlainOnly = true): Promise<HttpsCheck> {
+/** Publication checks, unlike direct confirmation, require the original URL without redirects. */
+export async function inspectPublisherHttps(domain: string, selector: string, ph: string): Promise<HttpsCheck> {
+  const url = new URL(httpsKeyUrl(domain, selector, ph));
   if (!isPublicPublisherHost(url, domain)) {
     return { ok: false, url: url.href, reason: 'Publisher HTTPS checks require a public DNS hostname.' };
   }
   let res: Response;
   try {
-    res = await fetch(url, corsOptions('text/plain', AbortSignal.timeout(6000), 'follow'));
+    res = await fetch(url, corsOptions('application/json', AbortSignal.timeout(6000)));
   } catch (error) {
     if (error instanceof TypeError || error instanceof DOMException) {
       return {
         ok: false, url: url.href,
         reason: `Browser request to ${url.hostname} failed or was blocked.`,
-        hint: 'Serve the file over valid HTTPS with header Access-Control-Allow-Origin: * (also on any redirect response).',
+        hint: 'Serve the file over valid HTTPS without redirects and with header Access-Control-Allow-Origin: *.',
       };
     }
     throw error;
   }
   const redirectedTo = res.redirected || res.url !== url.href ? res.url : undefined;
-  if (redirectedTo && !allowedFinalUrls(url, domain).includes(redirectedTo)) {
+  if (redirectedTo) {
     return {
       ok: false, url: url.href, redirectedTo,
-      reason: `Redirected to ${redirectedTo}; only one redirect to the same path on ${alternateHost(domain) ?? 'no alternate host'} is allowed.`,
-      hint: `Serve the ${what} directly at ${url.href}.`,
+      reason: `Redirected to ${redirectedTo}; redirects are not allowed for publication.`,
+      hint: `Serve the JSON record directly at ${url.href}.`,
     };
   }
   if (res.status !== 200) {
     return {
       ok: false, url: url.href, redirectedTo,
       reason: `Server returned HTTP ${res.status} (expected HTTP 200).`,
-      hint: res.status === 404 ? `Publish the ${what} at ${url.pathname}.` : undefined,
+      hint: res.status === 404 ? `Publish the JSON record at ${url.pathname}.` : undefined,
     };
   }
   const contentType = mediaTypeOf(res) ?? '(missing)';
-  if (contentType !== 'text/plain' && textPlainOnly) {
+  if (contentType !== 'application/json') {
     return {
       ok: false, url: url.href, redirectedTo, contentType,
-      reason: `Content-Type was ${contentType} (expected text/plain).`,
-      hint: `Serve the ${what} with Content-Type: text/plain.`,
+      reason: `Content-Type was ${contentType} (expected application/json).`,
+      hint: 'Serve the key record with Content-Type: application/json.',
     };
   }
   if (!res.body) return { ok: false, url: url.href, redirectedTo, contentType, reason: 'Empty HTTP response body.' };
-  const { bytes, truncated } = await readBounded(res.body, limit);
+  const { bytes, truncated } = await readBounded(res.body, MAX_HTTPS_LINE);
   if (truncated) {
-    return { ok: false, url: url.href, redirectedTo, contentType, reason: `Response exceeds the ${limit}-octet limit for the ${what}.` };
+    return { ok: false, url: url.href, redirectedTo, contentType, reason: `Response exceeds the ${MAX_HTTPS_LINE}-octet limit for the JSON record.` };
   }
   return { ok: true, url: url.href, redirectedTo, contentType, body: bytes, reason: `HTTP 200, ${contentType}, CORS-readable.` };
-}
-
-/** The caller compares the labeled record with the original lookup context and DNS. */
-export function inspectPublisherHttps(domain: string, selector: string, ph: string): Promise<HttpsCheck> {
-  return inspectFile(new URL(httpsKeyUrl(domain, selector, ph)), domain, MAX_HTTPS_LINE, 'key record line');
-}
-
-/** The optional labeled public key is for diagnostics only. */
-export function inspectPublicKeyFile(domain: string, selector: string, ph: string): Promise<HttpsCheck> {
-  return inspectFile(new URL(publicKeyUrl(domain, selector, ph)), domain, MAX_PUB_FILE, 'public key file', false);
 }

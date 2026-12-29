@@ -53,6 +53,7 @@ test('key & DNS setup: ML-DSA keys, DNS and HTTPS records, encrypted export, imp
   await page.goto('./publishers.html');
   await page.getByRole('main').getByRole('link', { name: 'Key & DNS setup', exact: true }).click();
   await expect(page).toHaveURL(/\/sign\.html$/);
+  await expect(page.locator('#config-status')).toContainText('Enter your signing domain');
   await expect(page.locator('#sign-dns-evidence')).toBeChecked();
   await page.locator('#sign-dns-evidence').uncheck();
 
@@ -76,10 +77,10 @@ test('key & DNS setup: ML-DSA keys, DNS and HTTPS records, encrypted export, imp
   expect(publicKey).toHaveLength(2592);
   const ph = sha512b64(publicKey), stem = keyFileStem(ph);
   const line = `v=SDPP1; a=mldsa87; ph=${ph}`;
-  const prefix = 'v=SDPP1; d=acme.example.org; s=press1; a=mldsa87; ';
-  const website = `${prefix}ph=${ph}`;
+  const prefix = '{"v":"SDPP1","d":"acme.example.org","s":"press1","a":"mldsa87",';
+  const website = `${prefix}"p":"${publicKey.toString('base64')}","ph":"${ph}"}`;
   const baseUrl = `https://acme.example.org/.well-known/sdpp/${stem}`;
-  expect(pub).toBe(`${prefix}p=${publicKey.toString('base64')}`);
+  expect(pub).toBe(website);
   await expect(page.locator('#config-algorithm')).toHaveText('ML-DSA-87 (post-quantum)');
   await expect(page.locator('#dns-owner-full')).toHaveText('press1._sdpp.acme.example.org');
 
@@ -100,23 +101,20 @@ test('key & DNS setup: ML-DSA keys, DNS and HTTPS records, encrypted export, imp
   await expect(page.locator('#dns-txt-value')).toHaveText(line);
   await expect(page.locator('#dns-bind-line')).toHaveText(`press1._sdpp.acme.example.org. 300 IN TXT "${line}"`);
   await expect(page.locator('#dns-revocation-value')).toHaveText(REVOKED_TXT);
-  await expect(page.locator('#https-revocation-value')).toHaveText(`${prefix}ph=`);
-  await expect(page.locator('#https-path-url')).toHaveText(`${baseUrl}.txt`);
+  await expect(page.locator('#https-revocation-value')).toHaveText(`${prefix}"ph":""}`);
+  await expect(page.locator('#https-path-url')).toHaveText(`${baseUrl}.json`);
   await expect(page.locator('#https-key-body')).toHaveText(website);
-  await expect(page.locator('#pub-path-url')).toHaveText(`${baseUrl}.pub`);
   await expect(page.locator('#check-setup-link')).toHaveAttribute('href', './check-domain.html?domain=acme.example.org&selector=press1');
-  for (const [link, ext, expected] of [['#download-https-key', 'txt', website], ['#download-pub-key', 'pub', pub]]) {
-    const bytes = await downloadBytes(page, page.locator(link), `${stem}.${ext}`);
-    expect(bytes.toString()).toBe(expected + '\n');
-    const renamed = new File([new Uint8Array(bytes)], 'download.txt');
-    const offline = inspectPublicFile(new Uint8Array(await renamed.arrayBuffer()));
-    expect(offline).toMatchObject({ domain: 'acme.example.org', selector: 'press1', algorithm: 'mldsa87',
-      fingerprint: ph, filename: `${stem}.${ext}`, url: `${baseUrl}.${ext}`, authorized: false });
-    for (const missing of ['d=acme.example.org; ', 's=press1; ']) {
-      expect(() => inspectPublicFile(Buffer.from(expected.replace(missing, '') + '\n'), {
-        domain: 'acme.example.org', selector: 'press1', algorithm: 'mldsa87', fingerprint: ph, filename: `${stem}.${ext}`,
-      })).toThrow();
-    }
+  const bytes = await downloadBytes(page, page.locator('#download-https-key'), `${stem}.json`);
+  expect(bytes.toString()).toBe(website + '\n');
+  const renamed = new File([new Uint8Array(bytes)], 'download.txt');
+  const offline = inspectPublicFile(new Uint8Array(await renamed.arrayBuffer()));
+  expect(offline).toMatchObject({ domain: 'acme.example.org', selector: 'press1', algorithm: 'mldsa87',
+    fingerprint: ph, filename: `${stem}.json`, url: `${baseUrl}.json`, authorized: false });
+  for (const missing of ['"d":"acme.example.org",', '"s":"press1",']) {
+    expect(() => inspectPublicFile(Buffer.from(website.replace(missing, '') + '\n'), {
+      domain: 'acme.example.org', selector: 'press1', algorithm: 'mldsa87', fingerprint: ph, filename: `${stem}.json`,
+    })).toThrow();
   }
   const serverKind = page.getByLabel('Web server / CDN snippet');
   await serverKind.selectOption('nginx');
@@ -124,8 +122,8 @@ test('key & DNS setup: ML-DSA keys, DNS and HTTPS records, encrypted export, imp
   await serverKind.selectOption('cloudflare-pages');
   await expect(page.locator('#server-snippet')).toContainText('Access-Control-Allow-Origin: *');
   await serverKind.selectOption('cloudflare-worker');
-  await expect(page.locator('#server-snippet')).toContainText(`/.well-known/sdpp/${stem}.txt`);
-  await expect(page.locator('#server-snippet')).toContainText(website);
+  await expect(page.locator('#server-snippet')).toContainText(`/.well-known/sdpp/${stem}.json`);
+  await expect(page.locator('#server-snippet')).toContainText(JSON.stringify(website));
 
   const exportButton = page.locator('#download-priv-pem');
   const exportStatus = page.locator('#export-status');
@@ -177,7 +175,7 @@ test('key & DNS setup: ML-DSA keys, DNS and HTTPS records, encrypted export, imp
   await expect(domain).toHaveValue('acme.example.org');
   await expect(selector).toHaveValue('press1');
   await expect(domain).not.toBeEditable();
-  expect((await downloadBytes(page, page.locator('#download-https-key'), `${stem}.txt`)).toString()).toBe(website + '\n');
+  expect((await downloadBytes(page, page.locator('#download-https-key'), `${stem}.json`)).toString()).toBe(website + '\n');
   await clearKey.click();
   await expect(page.locator('#public-key')).toHaveValue('');
   await expect(page.getByRole('button', { name: 'Sign file', exact: true })).toBeDisabled();
@@ -221,7 +219,7 @@ print("ok")
   await domain.fill('acme.example.org');
   await expect(config).toContainText('selector mismatch');
   await selector.fill('audit1');
-  await page.locator('#public-key').fill(pub.replace('s=press1;', 's=audit1;'));
+  await page.locator('#public-key').fill(pub.replace('"press1"', '"audit1"'));
   await expect(config).toContainText('Conflicting record');
   await expect(panel).toBeHidden();
   await selector.fill('press1');
@@ -232,7 +230,7 @@ print("ok")
   await expect(page.locator('#dns-owner-full')).toHaveText('press1._sdpp.press.example.co.uk');
   await expect(shortName).toHaveText('press1._sdpp.press');
   await expect(page.locator('#dns-txt-value')).toHaveText(line);
-  await expect(page.locator('#https-path-url')).toHaveText(`https://press.example.co.uk/.well-known/sdpp/${stem}.txt`);
+  await expect(page.locator('#https-path-url')).toHaveText(`https://press.example.co.uk/.well-known/sdpp/${stem}.json`);
   await expect(page.getByRole('button', { name: 'Sign file', exact: true })).toBeDisabled();
 
   await page.getByLabel('Algorithm').selectOption('mldsa65');
@@ -279,7 +277,9 @@ test('the key loader accepts the fixture key files and refuses the others with a
       await expect(status, k.id).toHaveText(`Private key loaded (${k.id}.pem)`);
       const dsa = k.algorithm === 'mldsa65' ? ml_dsa65 : ml_dsa87;
       const expected = Buffer.from(dsa.keygen(Buffer.from(k.seed_hex!, 'hex')).publicKey).toString('base64');
-      await expect(page.locator('#public-key'), k.id).toHaveValue(`v=SDPP1; d=example.org; s=key1; a=${k.algorithm}; p=${expected}`);
+      await expect(page.locator('#public-key'), k.id).toHaveValue(JSON.stringify({
+        v: 'SDPP1', d: 'example.org', s: 'key1', a: k.algorithm, p: expected, ph: sha512b64(Buffer.from(expected, 'base64')),
+      }));
       await expect(page.getByRole('button', { name: 'Sign file', exact: true })).toBeEnabled();
     } else {
       await expect(status, k.id).toHaveText(reasons[k.id] ?? notMlDsa);
@@ -358,8 +358,8 @@ test('the simple signer signs with the key it showed, whatever the address or a 
   await page.locator('#simple-sign-btn').click();
   await expect(page.locator('#simple-sign-record')).toContainText('v=1; a=mldsa87; d=example.org; s=key1; ');
   const ph = sha512b64(Buffer.from(ref.public_key_base64, 'base64'));
-  await expect(page.locator('#simple-sign-result')).toContainText(`v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=${ph}`);
-  await expect(page.locator('#simple-sign-result')).toContainText(`https://example.org/.well-known/sdpp/${keyFileStem(ph)}.txt`);
+  await expect(page.locator('#simple-sign-result')).toContainText(`v=SDPP1; a=mldsa87; ph=${ph}`);
+  await expect(page.locator('#simple-sign-result')).toContainText(`https://example.org/.well-known/sdpp/${keyFileStem(ph)}.json`);
 
   for (const buffer of [Buffer.from(ref.private_key_pem), Buffer.from(keyFiles[0].pem)]) {
     await page.locator('#sign-key').setInputFiles({ name: 'example.org-key1.pem', mimeType: 'application/x-pem-file', buffer });

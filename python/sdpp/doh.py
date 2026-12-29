@@ -8,6 +8,7 @@ import re
 import socket
 import time
 from urllib.parse import urljoin, urlsplit
+import zlib
 
 import dns.dnssec
 import dns.edns
@@ -143,21 +144,35 @@ def unsigned_delegation(name, query):
     return False
 
 
-def response_bytes(response, media_type, limit, deadline):
-    """The body of an HTTP 200 response without content coding, of at most `limit` octets before `deadline`; of
-    `media_type` unless that is None."""
+def response_bytes(response, media_type, limit, deadline, *, gzip_limit=None):
+    """Bound an HTTP 200 body before `deadline`. Only archive replay opts in to a separate gzip wire limit."""
+    encoding = response.headers.get("content-encoding", "identity")
+    compressed = gzip_limit is not None and encoding.lower() == "gzip"
     if (response.status_code != 200
             or (media_type is not None
                 and response.headers.get("content-type", "").split(";")[0].strip().lower() != media_type)
-            or response.headers.get("content-encoding", "identity") != "identity"):
+            or (encoding != "identity" and not compressed)):
         expected = f"; expected {media_type}" if media_type else ""
         raise DiscoveryError(f"Unexpected response (HTTP {response.status_code}{expected})")
     body = bytearray()
+    wire_limit = gzip_limit if compressed else limit
     for chunk in response.iter_raw():
-        if len(body) + len(chunk) > limit or time.monotonic() > deadline:
+        if len(body) + len(chunk) > wire_limit or time.monotonic() > deadline:
             raise DiscoveryError("Response exceeds size or time limit")
         body.extend(chunk)
-    return bytes(body)
+    if not compressed:
+        return bytes(body)
+    # Bound inflation itself. Require one complete gzip member, including its checksum and trailer.
+    decoder = zlib.decompressobj(16 + zlib.MAX_WBITS)
+    try:
+        decoded = decoder.decompress(body, limit + 1)
+    except zlib.error as exc:
+        raise DiscoveryError("Invalid gzip replay") from exc
+    if len(decoded) > limit or time.monotonic() > deadline:
+        raise DiscoveryError("Replay exceeds decoded size or time limit")
+    if not decoder.eof or decoder.unconsumed_tail or decoder.unused_data:
+        raise DiscoveryError("Incomplete gzip replay or trailing data")
+    return decoded
 
 
 class Unavailable(DiscoveryError):
@@ -200,8 +215,12 @@ def lookup(name: str, resolver: str = "cloudflare", *, local_dnssec: bool = Fals
         raise DiscoveryError(f"DoH lookup failed: {exc}") from exc
 
 
-def agreement(name: str, resolver: str = "cloudflare", *, local_dnssec=False, query=None) -> Answer:
-    """Classify once before disclosing an unsigned owner to additional independent operators."""
+def agreement(name: str, resolver: str = "cloudflare", *, local_dnssec=False, query=None,
+              unanimous_revocation=False) -> Answer:
+    """Classify once before disclosing an unsigned owner to additional independent operators.
+
+    A verifier must stop on any revocation. A witness attesting to a tombstone needs all three answers.
+    """
     pool = list(dict.fromkeys((resolver, "google", "cloudflare", "quad9", "dnssb")))
 
     def ask(provider):
@@ -236,7 +255,7 @@ def agreement(name: str, resolver: str = "cloudflare", *, local_dnssec=False, qu
         except DiscoveryError as exc:
             problem = str(exc)
             continue
-        if ph is None:
+        if ph is None and not unanimous_revocation:
             return Answer((line,), answer.state, providers)
         states.add(answer.state)
         lines.append(line)
@@ -262,7 +281,7 @@ def lookup_key(domain: str, selector: str, *, resolver: str = "cloudflare") -> A
 def https_key_url(domain: str, selector: str, ph: str) -> str:
     domain = input_domain(domain)
     owner(domain, selector)
-    return f"https://{domain}/.well-known/sdpp/{key_file_stem(ph)}.txt"
+    return f"https://{domain}/.well-known/sdpp/{key_file_stem(ph)}.json"
 
 
 def alternate_host(domain: str) -> str | None:
@@ -307,7 +326,7 @@ def _remove_dot_segments(path: str) -> str:
 
 
 def redirect_allowed(domain: str, selector: str, ph: str, status: int, location: str | None) -> bool:
-    """True only for HTTP 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<stem>.txt` on the
+    """True only for HTTP 301, 302, 307 or 308 to `https://<alternate>/.well-known/sdpp/<stem>.json` on the
     default port, without userinfo, query or fragment. A relative `Location` is resolved against the request URL."""
     try:
         url = urlsplit(https_key_url(domain, selector, ph))
@@ -357,7 +376,7 @@ def _public_addresses(host: str, what: str | None = None) -> list[ipaddress.IPv4
 
 
 def _get(client: httpx.Client, host: str, path: str, limit: int, deadline: float,
-         media_type: str | None = "text/plain", *, accept: str | None = None, what: str | None = None,
+         media_type: str | None = "application/json", *, accept: str | None = None, what: str | None = None,
          redirects: frozenset[int] = REDIRECT_STATUSES, attempt: float = 3) -> tuple[int, str | None, bytes | None]:
     """GET `path` from `host`, pinning TCP to its checked public addresses while TLS and Host use `host`."""
     addresses = _public_addresses(host, what)
@@ -381,7 +400,7 @@ def _get(client: httpx.Client, host: str, path: str, limit: int, deadline: float
 
 
 def _fetch(domain: str, path: str, limit: int, seconds: float, what: str,
-           media_type: str | None = "text/plain", *, exact_url: bool = False) -> bytes:
+           media_type: str | None = "application/json", *, exact_url: bool = False) -> bytes:
     """GET `https://<domain><path>` under the publisher HTTPS rules, following at most one allowed redirect."""
     deadline = time.monotonic() + seconds
     try:
@@ -400,9 +419,9 @@ def _fetch(domain: str, path: str, limit: int, seconds: float, what: str,
 
 
 def fetch_https_key(domain: str, selector: str, ph: str, *, exact_url: bool = False) -> bytes:
-    """Fetch at most 512 octets from the hash URL; transport only, no record validation."""
+    """Fetch at most 4096 octets from the hash URL; transport only, no record validation."""
     url = urlsplit(https_key_url(domain, selector, ph))
-    return _fetch(url.hostname, url.path, MAX_HTTPS_KEY, 8, "Publisher HTTPS key line", exact_url=exact_url)
+    return _fetch(url.hostname, url.path, MAX_HTTPS_KEY, 8, "Publisher HTTPS key JSON", exact_url=exact_url)
 
 
 def _https_target(url: str) -> tuple[str, str]:

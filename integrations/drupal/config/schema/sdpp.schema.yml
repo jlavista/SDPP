@@ -23,12 +23,18 @@ sdpp.settings:
           ph:
             type: string
             label: 'Full original SHA-512 fingerprint, retained on revocation'
+          json:
+            type: string
+            label: 'Publisher JSON line'
+            requiredKey: false
           txt:
             type: string
-            label: 'SDPP key record (.txt)'
+            label: 'Legacy key record'
+            requiredKey: false
           pub:
             type: string
-            label: 'Labeled public key (.pub)'
+            label: 'Legacy public key'
+            requiredKey: false
     auto_sign:
       type: boolean
       label: 'Automatically sign uploaded files'

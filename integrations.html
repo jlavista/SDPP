@@ -46,12 +46,12 @@
       </nav>
 
       <article class="primer-copy" aria-label="Platform integrations">
-        <p><strong>Development preview.</strong> In WordPress, Drupal and OJS, <strong>Check domain setup</strong> checks DNSSEC (recommended) or, only for a proven unsigned delegation, agreement by three independent resolvers. For unsigned DNS, <a href="#witnesses">publish the matching HTTPS line and confirm a witness capture</a>. Enable the website check to compare the live files with DNS. It is off by default.</p>
+        <p><strong>Development preview.</strong> In WordPress, Drupal and OJS, <strong>Check domain setup</strong> checks DNSSEC (recommended) or, only for a proven unsigned delegation, agreement by three independent resolvers. For unsigned DNS, <a href="#witnesses">publish the matching JSON file and confirm a witness capture</a>. Enable the website check to compare the live file with DNS. It is off by default.</p>
         <p>Signing tries to include <a href="./dns-vs-dnssec.html#preserve">DNSSEC evidence</a> by default. Cloudflare sees the selector and domain; the timestamp service receives a hash and nonce, not your file. Turn off timestamps or browser evidence to skip these requests. A warning means you should check what evidence was saved. Use the matching preview CLI for server-side signing.</p>
         <p>The CMS setup check compares Arquivo.pt captures. It shows Wayback dates only and does not query Perma.cc. Both contacted services see your address and the key URL, not your documents. You can skip this check, but without a matching replay the CMS cannot confirm unsigned DNS setup. <a href="./publishers.html#witness-support">Compare archive support by tool.</a></p>
         <section>
           <h2 id="wordpress" tabindex="-1">1. WordPress plugin</h2>
-          <p><strong>SDPP Provenance for WordPress</strong> (WordPress 6.0+, PHP 8.0+) lets any site administrator set up SDPP without touching FTP, nginx, or <code>.htaccess</code>. It serves <code>/.well-known/sdpp/&lt;hash-stem&gt;.txt</code> and <code>.pub</code> automatically with exact <code>text/plain</code> and CORS headers, and signs Media Library files right inside WordPress Admin.</p>
+          <p><strong>SDPP Provenance for WordPress</strong> (WordPress 6.0+, PHP 8.0+) lets any site administrator set up SDPP without touching FTP, nginx, or <code>.htaccess</code>. It serves <code>/.well-known/sdpp/&lt;hash-stem&gt;.json</code> automatically with <code>application/json</code> and CORS headers, and signs Media Library files right inside WordPress Admin.</p>
           <div class="actions">
             <a class="button primary" href="./downloads/sdpp-wordpress-0.4.0-preview.9.zip" download>Download WordPress Plugin (.zip)</a>
             <a class="button" href="https://github.com/jlavista/SDPP/tree/main/integrations/wordpress">View source on GitHub</a>
@@ -122,12 +122,10 @@
                 </details>
 
                 <details class="wizard-disclosure" id="cf-existing-details">
-                  <summary>Already have a key? Paste existing .txt and .pub values</summary>
+                  <summary>Already have a key? Paste the publisher JSON record</summary>
                   <div class="wizard-disclosure-body">
-                    <label for="cf-txt">Key record line (<code>.txt</code>)</label>
-                    <textarea id="cf-txt" rows="2" placeholder="v=SDPP1; d=example.org; s=press1; a=mldsa87; ph=..." autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
-                    <label for="cf-pub" class="field-gap">Labeled public key (<code>.pub</code>, optional)</label>
-                    <textarea id="cf-pub" rows="2" placeholder="v=SDPP1; d=example.org; s=press1; a=mldsa87; p=..." autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
+                    <label for="cf-json">Publisher JSON line (<code>.json</code>), not the DNS TXT value</label>
+                    <textarea id="cf-json" rows="4" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
                     <div class="actions">
                       <button id="cf-build-existing" type="button">Build Worker from pasted key</button>
                     </div>
@@ -188,6 +186,7 @@
                   <strong>Or deploy in 1 command (with sdpp-cloudflare-0.4.0-preview.9.zip)</strong>
                   <button type="button" class="copy-btn" id="cf-copy-cli">Copy</button>
                 </div>
+                <p><a id="cf-dl-json" href="#cf-builder" download>Download the publisher JSON file</a> and put it next to <code>setup-cloudflare.mjs</code> before running this command.</p>
                 <pre id="cf-out-cli"></pre>
               </div>
 
@@ -208,7 +207,7 @@
           <ol class="plan-list">
             <li>Extract <code>sdpp-drupal-0.4.0-preview.9.tar.gz</code> into <code>web/modules/custom/sdpp</code> (so <code>sdpp.info.yml</code> sits inside it) and enable it via <strong>Extend</strong> or <code>drush en sdpp</code>.</li>
             <li>Open <strong>Configuration &gt; Web services &gt; SDPP Provenance</strong> (<code>/admin/config/services/sdpp</code>), click <strong>Generate ML-DSA-87 Key</strong> in the browser wizard, add the DNS TXT record, save, and click <strong>Check domain setup</strong>.</li>
-            <li>Drupal automatically serves <code>/.well-known/sdpp/&lt;hash-stem&gt;.{txt,pub}</code> via <code>WellKnownController</code> with exact <code>text/plain</code> and CORS headers.</li>
+            <li>Drupal automatically serves <code>/.well-known/sdpp/&lt;hash-stem&gt;.json</code> via <code>WellKnownController</code> with <code>application/json</code> and CORS headers.</li>
             <li><em>Optional automatic upload signing:</em> Only public files uploaded by their owner with the <code>administer sdpp</code> permission are eligible. Your module must implement <code>hook_sdpp_approved_for_signing_alter()</code> and set approval to true for each reviewed file. The default is false, even with the checkbox enabled. Configure <code>$settings['sdpp_cli_path']</code>, <code>$settings['sdpp_key_path']</code> (a key file for the site's domain and active selector), and <code>$settings['sdpp_key_passphrase']</code> in <code>settings.php</code> (never exported by <code>drush cex</code>) to sign new file entities via <code>hook_file_insert()</code>.</li>
           </ol>
         </section>
@@ -230,19 +229,20 @@
         <section>
           <h2 id="witnesses" tabindex="-1">Key record witnesses</h2>
           <p><strong>Required for unsigned DNS; optional with DNSSEC.</strong> Keep a private list of used selectors. Do not replace a key under an existing selector. Use a fresh selector when changing keys or algorithms.</p>
-          <p>All four integrations serve <code>/.well-known/sdpp/&lt;hash-stem&gt;.txt</code>. Check the exact HTTPS URL without redirects and <a href="./publishers.html#witnesses">confirm a matching archive replay</a> before using the key. No CMS needs your archive credentials. Under the <a href="./developers.html#witnesses">default policy</a>, readers see the public-record label once an archive has a matching copy, with a new-key warning for its first 30 days. A newest conflict stops verification. Missing archives do not undo DNS agreement.</p>
-          <p>The DNS selector stays in the DNS name. The website filenames use the first 20 lowercase Base32 symbols of the decoded SHA-512 fingerprint in groups of four. Both files identify the domain and selector: <code>v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=…</code> in the website record and <code>v=SDPP1; d=example.org; s=key1; a=mldsa87; p=…</code> in the optional diagnostic public key. Use the separate DNS value without <code>d</code> or <code>s</code>.</p>
-          <p>Return HTTP 200, <code>text/plain</code> and one final LF. A saved file identifies a key but does not authorize it. Revoke at the original hash URL with an empty <code>ph=</code>, remove the <code>.pub</code>, and never reuse the selector or path. The Cloudflare Worker returns 404 for unknown files under <code>/.well-known/sdpp/</code> and leaves unrelated requests to your origin.</p>
+          <p>All four integrations serve <code>/.well-known/sdpp/&lt;hash-stem&gt;.json</code>. For unsigned DNS, check the exact HTTPS URL without redirects and <a href="./publishers.html#witnesses">confirm a matching archive replay</a> before using the key. No CMS needs your archive credentials. Under the <a href="./developers.html#witnesses">default policy</a>, readers see the public-record label once an archive has a matching copy, with a new-key warning for its first 30 days. A newest conflict stops verification. Missing archives do not undo DNS agreement.</p>
+          <p>The filename uses the first 20 lowercase Base32 symbols of the decoded SHA-512 fingerprint in groups of four. One JSON record identifies the domain and selector and carries both the public key (<code>p</code>) and its full fingerprint (<code>ph</code>). Use the separate DNS TXT value without <code>d</code>, <code>s</code> or <code>p</code>.</p>
+          <p>Serve the exact file unchanged: HTTP 200, <code>application/json</code>, at most 4096 bytes including one final LF. The file alone cannot authorize a key. Older CMS selectors without a public key remain reserved: supply the matching JSON file to upgrade. Existing archive captures of other URLs do not count.</p>
+          <p>Set a retirement cutoff once, in both DNS and JSON. To revoke, update DNS immediately and publish JSON with empty <code>ph</code> and no <code>p</code> or <code>na</code> at the original URL. Update or retire older static files too. Never reuse a selector or path. The Cloudflare Worker returns 404 for unknown files under <code>/.well-known/sdpp/</code> and leaves unrelated requests to your origin.</p>
           <p>Request a new capture after changing the record. In an emergency, <a href="./rotate.html#revocation">revoke in DNS</a> before updating the website or contacting an archive.</p>
         </section>
 
         <section>
           <h2 id="security" tabindex="-1">Security model &amp; checksums</h2>
           <ul>
-            <li><strong>Zero private keys in CMS databases:</strong> Browser setup wizards generate encrypted PKCS#8 ML-DSA keys locally via WebCrypto and download the <code>.pem</code> file straight to your computer. Only the public <code>.txt</code> fingerprint and <code>.pub</code> public key are stored by the CMS or Cloudflare Worker.</li>
+            <li><strong>Zero private keys in CMS databases:</strong> Browser setup wizards generate encrypted PKCS#8 ML-DSA keys locally via WebCrypto and download the <code>.pem</code> file straight to your computer. Only the public record and its original fingerprint are stored by the CMS or Cloudflare Worker.</li>
             <li><strong>Server-side CLI signing stays out of the database and webroot:</strong> Optional unattended signing reads key paths and passphrases solely from server configuration files (<code>wp-config.php</code>, Drupal <code>settings.php</code>, OJS <code>config.inc.php</code>) or environment variables and invokes <code>sdpp</code> with explicit argument arrays (never shell string interpolation).</li>
             <li><strong>The key file must match the site:</strong> WordPress, Drupal and OJS sign only when the key file names the configured domain and active selector and that key record is active. They replace a file only when the CLI reports the same domain, selector and key record. WordPress browser signing applies the same rule.</li>
-            <li><strong>Strict protocol validation:</strong> Every integration enforces <code>draft-lavista-sdpp-05</code> selector and key-record ABNF rules and serves <code>/.well-known/sdpp/</code> with <code>Content-Type: text/plain; charset=utf-8</code>, <code>Access-Control-Allow-Origin: *</code>, and <code>X-Content-Type-Options: nosniff</code>.</li>
+            <li><strong>Strict protocol validation:</strong> Every integration validates the selector and publisher JSON and serves <code>/.well-known/sdpp/</code> with <code>Content-Type: application/json</code>, <code>Access-Control-Allow-Origin: *</code>, and <code>X-Content-Type-Options: nosniff</code>.</li>
           </ul>
           <p>Check for download errors with <a href="./downloads/sdpp-integrations-0.4.0-preview.9-SHA256SUMS.txt" download>sdpp-integrations-0.4.0-preview.9-SHA256SUMS.txt</a>. See <a href="./downloads.html#platforms">Downloads</a> for signature verification instructions. Once live, test any domain with the <a href="./check-domain.html">Domain Setup Checker</a> or verify signed files on the <a href="./verify-file.html">browser verifier</a>.</p>
         </section>

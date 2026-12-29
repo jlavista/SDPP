@@ -201,7 +201,7 @@ final class SDPP_Admin {
                     <button type="button" class="button button-primary" id="sdpp-btn-generate">Create key &amp; publish /.well-known/sdpp/</button>
                 </p>
                 <details class="sdpp-details">
-                    <summary>Already have a key? Choose its .pem file, or paste your .txt and .pub records</summary>
+                    <summary>Already have a key? Choose its .pem file, or paste its publisher JSON record</summary>
                     <div class="sdpp-details-body">
                         <label>Private key file (<code>.pem</code>): its domain and selector come from the file, and it never leaves this browser
                             <input type="file" id="sdpp-existing-pem" accept=".pem,.key">
@@ -210,11 +210,8 @@ final class SDPP_Admin {
                             <input type="password" id="sdpp-existing-pass" autocomplete="off">
                         </label>
                         <p class="description" id="sdpp-existing-key-status" aria-live="polite"></p>
-                        <label>Or the labeled key record (<code>&lt;hash-stem&gt;.txt</code>) for the domain and selector above
-                            <textarea id="sdpp-paste-txt" rows="2" placeholder="v=SDPP1; d=example.org; s=press1; a=mldsa87; ph=..."></textarea>
-                        </label>
-                        <label>Optional labeled public key (<code>&lt;hash-stem&gt;.pub</code>)
-                            <textarea id="sdpp-paste-pub" rows="2" placeholder="v=SDPP1; d=example.org; s=press1; a=mldsa87; p=..."></textarea>
+                        <label>Or the publisher JSON line (<code>&lt;hash-stem&gt;.json</code>) for the domain and selector above
+                            <textarea id="sdpp-paste-json" rows="4"></textarea>
                         </label>
                         <button type="button" class="button" id="sdpp-btn-save-existing">Save to WordPress</button>
                     </div>
@@ -225,7 +222,7 @@ final class SDPP_Admin {
             <!-- Step 2 -->
             <section class="sdpp-card" id="sdpp-step-2" hidden>
                 <h2>2. Add one TXT record in your DNS provider</h2>
-                <p>WordPress is already serving <code id="sdpp-live-wellknown-url"></code>. Use DNSSEC if available. Use a fresh selector and add this TXT record at your DNS host:</p>
+                <p>Publisher JSON URL: <code id="sdpp-live-wellknown-url"></code>. Use DNSSEC if available. Use a fresh selector and add this TXT record at your DNS host:</p>
                 <table class="widefat striped sdpp-dns-table">
                     <tbody>
                         <tr><th>Type</th><td><code>TXT</code></td><td></td></tr>
@@ -243,7 +240,7 @@ final class SDPP_Admin {
                 <h2>3. Check your domain</h2>
                 <p>DNSSEC needs only the authenticated DNS record. For unsigned DNS, <a href="https://sdpp.net/publishers.html#witnesses">request a capture</a> and select both checks below. Three resolvers, the website record and a witness copy must agree before signing.</p>
                 <p><label><input type="checkbox" id="sdpp-check-witnesses" checked> Check the public record for unsigned DNS. Internet Archive and Arquivo.pt see your IP address and key URL.</label></p>
-                <p><label><input type="checkbox" id="sdpp-check-site"> Fetch the website files (.txt and optional .pub).</label></p>
+                <p><label><input type="checkbox" id="sdpp-check-site"> Fetch the website JSON record.</label></p>
                 <p class="sdpp-actions">
                     <button type="button" class="button button-primary" id="sdpp-btn-check">Check domain setup</button>
                     <button type="button" class="button" id="sdpp-goto-4">Continue to sign media &rarr;</button>
@@ -337,13 +334,14 @@ final class SDPP_Admin {
                         <tr>
                             <td><code><?php echo esc_html((string) $sel); ?></code><?php echo $sel === $settings['active_selector'] ? ' <strong>(active)</strong>' : ''; ?></td>
                             <td>
-                                <a href="<?php echo esc_url($url . '.txt'); ?>" target="_blank" rel="noopener"><?php echo esc_html($path); ?>.txt</a>
-                                <?php if (!empty($data['pub'])) : ?>
-                                    &middot; <a href="<?php echo esc_url($url . '.pub'); ?>" target="_blank" rel="noopener">.pub</a>
+                                <?php if ($data['json'] !== '') : ?>
+                                    <a href="<?php echo esc_url($url . '.json'); ?>" target="_blank" rel="noopener"><?php echo esc_html($path); ?>.json</a>
+                                <?php else : ?>
+                                    Supply the original key or matching publisher JSON in Step 1 to upgrade this selector.
                                 <?php endif; ?>
                             </td>
                             <td><?php echo esc_html(SDPP_Validator::is_revocation_record($data['dns']) ? 'Revoked'
-                                : (str_contains($data['dns'], '; na=') ? 'Retired' : 'Published')); ?></td>
+                                : (str_contains($data['dns'], '; na=') ? 'Retired' : ($data['json'] === '' ? 'Reserved' : 'Published'))); ?></td>
                         </tr>
                         <?php endforeach; ?>
                     </tbody>

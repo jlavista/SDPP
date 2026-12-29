@@ -388,16 +388,17 @@ public class Wave2DohTests
     {
         Assert.Equal("", Doh.AlternateHost("www.com"));
         var ph = Fx.Ref.S("key_fingerprint_base64");
-        var path = "/.well-known/sdpp/" + Sdpp.KeyFileStem(ph) + ".txt";
+        var path = "/.well-known/sdpp/" + Sdpp.KeyFileStem(ph) + ".json";
         Assert.False(Doh.RedirectAllowed("www.com", "k", ph, 301, "https://www.www.com" + path));
         Assert.False(Doh.RedirectAllowed("www.com", "k", ph, 301, "https://com" + path));
 
         var line = Fx.Ref.S("https_body").TrimEnd('\n');
-        foreach (var eol in new[] { "", "\n", "\r\n" })
-            Assert.Equal(ph, PublishedKey.Parse(Encoding.ASCII.GetBytes(line + eol), PublishedKey.Source.Confirmation).Ph);
-        Assert.Throws<SdppFormatException>(() => Sdpp.InspectKeyFile(Encoding.ASCII.GetBytes(line + "\r")));
-        Assert.Throws<SdppFormatException>(() => Sdpp.InspectKeyFile(Encoding.ASCII.GetBytes(line + "\r\n")));
-        Assert.Throws<SdppFormatException>(() => PublishedKey.Parse(Encoding.ASCII.GetBytes(line + "\r\n"), PublishedKey.Source.Archive));
+        foreach (var source in Enum.GetValues<PublishedKey.Source>())
+        {
+            Assert.Equal(ph, PublishedKey.Parse(Encoding.ASCII.GetBytes(line + "\n"), source).Ph);
+            foreach (var eol in new[] { "", "\r", "\r\n", "\n\n" })
+                Assert.Throws<SdppFormatException>(() => PublishedKey.Parse(Encoding.ASCII.GetBytes(line + eol), source));
+        }
     }
 }
 

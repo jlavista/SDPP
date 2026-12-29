@@ -55,9 +55,7 @@ final class SettingsForm extends ConfigFormBase {
     $active = (string) $config->get('active_selector');
     $selector = $active !== '' ? $active : 'press1';
     $selectors = $config->get('selectors');
-    $current = (is_array($selectors) && isset($selectors[$selector]) && is_array($selectors[$selector]))
-      ? $selectors[$selector]
-      : ['txt' => '', 'pub' => ''];
+    $json = \SdppPublication::jsonLine((array) $selectors, $domain, $selector);
     $cliStatus = $this->signer->getStatus();
 
     $form['#attached']['library'][] = 'sdpp/admin_wizard';
@@ -68,11 +66,11 @@ final class SettingsForm extends ConfigFormBase {
 
     $form['wizard'] = [
       '#type' => 'details',
-      '#title' => empty($current['txt'])
+      '#title' => !isset($selectors[$selector])
         ? $this->t('1. Generate a new ML-DSA-87 signing key in your browser')
         : $this->t('1. Generate a new ML-DSA-87 key (key rotation)'),
-      '#open' => empty($current['txt']),
-      '#description' => $this->t('Your private key (.pem) is created locally in your browser and downloaded to your computer — it is never sent to Drupal. The public .txt and .pub fields below are filled automatically so Drupal can serve /.well-known/sdpp/.'),
+      '#open' => !isset($selectors[$selector]),
+      '#description' => $this->t('Your private key (.pem) is created locally in your browser and downloaded to your computer — it is never sent to Drupal. The publisher JSON field below is filled automatically.'),
     ];
     $form['wizard']['wizard_box'] = [
       '#type' => 'container',
@@ -160,23 +158,16 @@ final class SettingsForm extends ConfigFormBase {
       '#title' => $this->t('Active key selector'),
       '#default_value' => $selector,
       '#required' => TRUE,
-      '#description' => $this->t('Short lowercase DNS label (e.g. press1). Drupal serves /.well-known/sdpp/&lt;hash-stem&gt;.txt and .pub. Use a fresh selector (e.g. press2) when rotating keys.'),
+      '#description' => $this->t('Short lowercase DNS label (e.g. press1). Drupal serves /.well-known/sdpp/&lt;hash-stem&gt;.json. Use a fresh selector (e.g. press2) when rotating keys.'),
       '#attributes' => ['id' => 'sdpp-field-selector'],
     ];
-    $form['identity']['key_txt'] = [
+    $form['identity']['key_json'] = [
       '#type' => 'textarea',
-      '#title' => $this->t('Labeled website key record (.txt)'),
-      '#default_value' => (string) ($current['txt'] ?? ''),
-      '#rows' => 2,
-      '#description' => $this->t('Format: v=SDPP1; d=example.org; s=press1; a=mldsa87; ph=... Use the separate DNS value below.'),
-      '#attributes' => ['id' => 'sdpp-field-txt'],
-    ];
-    $form['identity']['key_pub'] = [
-      '#type' => 'textarea',
-      '#title' => $this->t('Optional labeled public key (.pub)'),
-      '#default_value' => (string) ($current['pub'] ?? ''),
-      '#rows' => 3,
-      '#attributes' => ['id' => 'sdpp-field-pub'],
+      '#title' => $this->t('Publisher JSON record (.json)'),
+      '#default_value' => $json,
+      '#rows' => 4,
+      '#description' => $this->t('Paste one JSON line, not the DNS TXT value. A legacy selector without a public key stays reserved but unpublished until you supply matching JSON with the original key.'),
+      '#attributes' => ['id' => 'sdpp-field-json'],
     ];
 
     $form['dns_check'] = [
@@ -212,7 +203,7 @@ final class SettingsForm extends ConfigFormBase {
     ];
     $form['dns_check']['check_box']['check_site'] = [
       '#type' => 'checkbox',
-      '#title' => $this->t('Fetch the website files (.txt and optional .pub).'),
+      '#title' => $this->t('Fetch the website JSON record.'),
       '#default_value' => FALSE,
       '#attributes' => ['id' => 'sdpp-check-site'],
     ];
@@ -276,8 +267,7 @@ final class SettingsForm extends ConfigFormBase {
   public function validateForm(array &$form, FormStateInterface $form_state): void {
     $domain = $this->validator->normalizeDomain((string) $form_state->getValue('domain'));
     $selector = trim((string) $form_state->getValue('active_selector'));
-    $txt = (string) $form_state->getValue('key_txt');
-    $pub = (string) $form_state->getValue('key_pub');
+    $json = (string) $form_state->getValue('key_json');
 
     if (!$this->validator->isValidDomain($domain)) {
       $form_state->setErrorByName('domain', $this->t('Enter a valid domain name (e.g. example.org).'));
@@ -289,16 +279,16 @@ final class SettingsForm extends ConfigFormBase {
       $current = $this->config('sdpp.settings')->get();
       $form_state->set('sdpp_before', $current);
       $selectors = (array) ($current['selectors'] ?? []);
-      if ($txt === '' && $pub === '') {
+      if ($json === '') {
         \SdppPublication::index($selectors, $domain);
       }
       else {
-        $selectors = \SdppPublication::merge($selectors, $domain, $selector, $txt, $pub);
+        $selectors = \SdppPublication::merge($selectors, $domain, $selector, \SdppPublication::formBody($json));
       }
       $form_state->set('sdpp_selectors', $selectors);
     }
     catch (\InvalidArgumentException $e) {
-      $form_state->setErrorByName('key_txt', $this->t('@error', ['@error' => $e->getMessage()]));
+      $form_state->setErrorByName('key_json', $this->t('@error', ['@error' => $e->getMessage()]));
     }
     parent::validateForm($form, $form_state);
   }

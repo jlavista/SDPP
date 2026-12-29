@@ -1,8 +1,8 @@
 /**
  * SDPP .well-known/sdpp/ Cloudflare Worker (v0.4.0-preview.9, BSD-3-Clause)
  *
- * Serves /.well-known/sdpp/<hash-stem>.txt and /.well-known/sdpp/<hash-stem>.pub
- * at the Cloudflare edge with text/plain and CORS headers. Other GET and
+ * Serves /.well-known/sdpp/<hash-stem>.json
+ * at the Cloudflare edge with application/json and CORS headers. Other GET and
  * HEAD requests under /.well-known/sdpp/ return 404. Requests outside that
  * path pass through unchanged to the origin.
  *
@@ -109,54 +109,58 @@ export function isValidKeyRecord(line) {
   }
 }
 
-function readFile(body, limit) {
-  if (typeof body !== 'string' || body.length > limit) throw new Error('Invalid public file size');
-  const line = body.replace(/\n$/, '');
-  const m = /^v=SDPP1; d=([a-z0-9.-]+); s=([a-z0-9-]+); a=(mldsa87|mldsa65); (.+)$/.exec(line);
-  if (!m || /[\r\n]/.test(line)) throw new Error('Malformed labeled public file');
-  checkOwner(m[1], m[2]);
-  return { line, d: m[1], s: m[2], algorithm: m[3], payload: m[4] };
-}
-
-function expectOwner(file, d, s) {
-  if (file.d !== d) throw new Error('Domain mismatch');
-  if (file.s !== s) throw new Error('Selector mismatch');
-}
-
-function parseRecord(body) {
-  const { line, d, s, algorithm, payload } = readFile(body, 512);
-  const dns = `v=SDPP1; a=${algorithm}; ${payload}`;
+// JSON.parse alone would lose duplicate members, escapes and number spelling.
+async function parseRecord(body) {
+  if (typeof body !== 'string' || body.length > 4096) throw new Error('Invalid public file size');
+  const m = /^\{"v":"SDPP1","d":"([a-z0-9.-]+)","s":"([a-z0-9-]+)","a":"(mldsa87|mldsa65)",(?:"p":"([A-Za-z0-9+/]+={0,2})","ph":"([A-Za-z0-9+/]{86}==)"(?:,"na":(0|[1-9][0-9]{0,11}))?|"ph":"")\}\n$/.exec(body);
+  if (!m) throw new Error('Malformed publisher JSON record');
+  const [, d, s, algorithm, encoded, ph = '', na] = m;
+  checkOwner(d, s);
+  const dns = `v=SDPP1; a=${algorithm}; ph=${ph}${na === undefined ? '' : `; na=${na}`}`;
   if (!isValidKeyRecord(dns)) throw new Error('Malformed key record');
-  return { line, d, s, dns, algorithm, ph: payload.split(';')[0].slice(3) };
-}
-
-async function parsePublicKey(body) {
-  const { line, d, s, algorithm, payload } = readFile(body, 4096);
-  if (!payload.startsWith('p=')) throw new Error('Malformed public key');
-  const bytes = decode(payload.slice(2), algorithm === 'mldsa87' ? 2592 : 1952);
-  return { line, d, s, algorithm, ph: await fingerprint(bytes) };
+  if (ph && await fingerprint(decode(encoded, algorithm === 'mldsa87' ? 2592 : 1952)) !== ph) {
+    throw new Error('Public key hash mismatch');
+  }
+  return { line: body.slice(0, -1), d, s, dns, algorithm, ph };
 }
 
 /** Inspect public bytes locally. A declared URL is never a discovery instruction or proof of authorization. */
 export async function inspectPublicFile(body) {
-  const ext = typeof body === 'string' && body.includes('; p=') ? 'pub' : 'txt';
-  const file = ext === 'pub' ? await parsePublicKey(body) : parseRecord(body);
-  const filename = file.ph ? `${keyFileStem(file.ph)}.${ext}` : null;
+  const file = await parseRecord(body);
+  const filename = file.ph ? `${keyFileStem(file.ph)}.json` : null;
   return { ...file, filename, url: filename ? `https://${file.d}${PREFIX}${filename}` : null, authorized: false };
 }
 
-export function readRecord(body, d, s) {
-  const file = parseRecord(body);
-  expectOwner(file, d, s);
+export async function readRecord(body, d, s) {
+  const file = await parseRecord(body);
+  if (file.d !== d) throw new Error('Domain mismatch');
+  if (file.s !== s) throw new Error('Selector mismatch');
   return file;
 }
 
-export async function readPublicKey(body, d, s, algorithm, ph) {
-  const file = await parsePublicKey(body);
-  expectOwner(file, d, s);
-  if (file.algorithm !== algorithm) throw new Error('Public key algorithm mismatch');
-  if (file.ph !== ph) throw new Error('Public key hash mismatch');
-  return file.line;
+/** Read Preview 9 bindings only. A missing key reserves the selector and URL but produces no JSON. */
+export async function storedRecord(entry) {
+  const { d, s, txt, pub = '', json } = entry;
+  if (Object.hasOwn(entry, 'json')) {
+    if (typeof json !== 'string' || Object.hasOwn(entry, 'txt') || Object.hasOwn(entry, 'pub')) {
+      throw new Error('Ambiguous SDPP_KEYS entry');
+    }
+    return readRecord(`${json}\n`, d, s);
+  }
+  checkOwner(d, s);
+  const prefix = `v=SDPP1; d=${d}; s=${s}; `;
+  if (typeof txt !== 'string' || typeof pub !== 'string' || !txt.startsWith(prefix) || pub.length > 4096) {
+    throw new Error('Malformed legacy record');
+  }
+  const dns = `v=SDPP1; ${txt.slice(prefix.length)}`;
+  if (!isValidKeyRecord(dns)) throw new Error('Malformed legacy DNS record');
+  const [, algorithm, ph, na] = /^v=SDPP1; a=(\w+); ph=([^;]*)(?:; na=(\d+))?$/.exec(dns);
+  if (ph && !pub) return { d, s, algorithm, ph, dns, line: '' };
+  const keyPrefix = `${prefix}a=${algorithm}; p=`;
+  if (pub && (!ph || !pub.startsWith(keyPrefix))) throw new Error('Inconsistent legacy public key');
+  const fields = { v: 'SDPP1', d, s, a: algorithm, p: pub ? pub.slice(keyPrefix.length) : undefined, ph,
+    na: na === undefined ? undefined : Number(na) };
+  return readRecord(`${JSON.stringify(fields)}\n`, d, s);
 }
 
 /** Validate the entire binding before serving or updating any of it. Tombstones retain the prior ph. */
@@ -171,20 +175,23 @@ export async function parseKeysConfig(env, domain) {
     if (names !== unique) throw new Error('Duplicate or nested SDPP_KEYS field');
   }
   const stems = new Set();
+  const keys = {};
   for (const [name, entry] of Object.entries(source)) {
-    const { d, s, txt, pub = '', ph } = entry;
+    if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
+        Object.keys(entry).some(field => !['d', 's', 'ph', 'json', 'txt', 'pub'].includes(field))) {
+      throw new Error('Malformed SDPP_KEYS entry');
+    }
+    const { d, s, ph } = entry;
     if (s !== name) throw new Error('Selector mismatch');
     if (d !== domain) throw new Error('Domain mismatch');
-    const record = readRecord(txt, d, s);
+    const record = await storedRecord(entry);
     if (record.ph && record.ph !== ph) throw new Error('Key hash mismatch');
-    if (!record.ph && pub) throw new Error('Revoked key has a .pub');
     const stem = keyFileStem(ph);
-    if (stems.has(stem)) throw new Error(`Conflicting selectors or digests at ${stem}.txt`);
+    if (stems.has(stem)) throw new Error(`Conflicting selectors or digests at ${stem}.json`);
     stems.add(stem);
-    if (pub) await readPublicKey(pub, d, s, record.algorithm, ph);
-    if (txt !== record.line || typeof pub !== 'string' || /[\r\n]/.test(pub)) throw new Error('Malformed SDPP_KEYS entry');
+    keys[s] = record.line ? { d, s, ph, json: record.line } : entry;
   }
-  return source;
+  return keys;
 }
 
 function sdppHeaders(extra = {}) {
@@ -216,12 +223,12 @@ export async function handleSdppRequest(request, env, originFetch = fetch) {
   }
 
   const tail = url.pathname.slice(PREFIX.length);
-  const match = /^([a-z2-7]{4}(?:-[a-z2-7]{4}){4})\.(txt|pub)$/.exec(tail);
+  const match = /^([a-z2-7]{4}(?:-[a-z2-7]{4}){4})\.json$/.exec(tail);
   if (!match) {
     return new Response('Not Found\n', { status: 404, headers: sdppHeaders({ 'Cache-Control': 'no-store' }) });
   }
 
-  const [, stem, ext] = match;
+  const [, stem] = match;
   let keys;
   try {
     keys = await parseKeysConfig(env, url.hostname);
@@ -230,7 +237,7 @@ export async function handleSdppRequest(request, env, originFetch = fetch) {
   }
 
   const entry = Object.values(keys).find(record => keyFileStem(record.ph) === stem);
-  const value = entry?.[ext];
+  const value = entry?.json;
   if (!value) {
     return new Response('Not Found\n', { status: 404, headers: sdppHeaders({ 'Cache-Control': 'no-store' }) });
   }
@@ -238,7 +245,7 @@ export async function handleSdppRequest(request, env, originFetch = fetch) {
   const body = `${value}\n`;
   return new Response(request.method === 'HEAD' ? null : body, {
     status: 200,
-    headers: sdppHeaders(),
+    headers: sdppHeaders({ 'Content-Type': 'application/json' }),
   });
 }
 

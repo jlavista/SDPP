@@ -1,8 +1,8 @@
-import { DiscoveryError, httpsKeyUrl, octets, owner, parseHttpsRecord } from './core';
+import { DiscoveryError, httpsKeyUrl, owner, parseHttpsBody } from './core';
 import { fetchBytes } from './network';
-import { checkWitnesses, replay, type RelayResults, type WitnessOptions } from './witness';
+import { checkWitnesses, replay, type CapturedRecord, type RelayResults, type WitnessOptions } from './witness';
 
-const endpoint = 'https://sdpp-witness.ialavista.workers.dev/v1/witnesses';
+const endpoint = 'https://sdpp-witness.ialavista.workers.dev/v2/witnesses';
 const invalid = 'Invalid relay response.';
 
 function object(value: unknown): value is Record<string, unknown> {
@@ -17,7 +17,33 @@ function archiveTime(value: unknown, now: number) {
   if (value === iso || value === iso.replace('.000Z', 'Z')) return ms;
 }
 
-function answer(id: keyof RelayResults, entries: unknown[], target: string, now: number) {
+// Reject the entire table if a broken reference could hide a newer conflict.
+function recordTable(records: unknown, entries: unknown[]) {
+  if (!Array.isArray(records) || records.length > 24 || new Set(records).size !== records.length) throw new DiscoveryError(invalid);
+  const table = records.map(body => {
+    const record = typeof body === 'string' && parseHttpsBody(body);
+    if (!record) throw new DiscoveryError(invalid);
+    return record;
+  });
+  const used = new Set<number>(), ids = new Set<string>();
+  for (const entry of entries) {
+    if (!object(entry) || typeof entry.id !== 'string' || !['ia', 'arquivo', 'perma'].includes(entry.id) || ids.has(entry.id) ||
+        !Array.isArray(entry.links) || entry.links.length > 8 ||
+        !Array.isArray(entry.captures) || entry.captures.length > 8) throw new DiscoveryError(invalid);
+    ids.add(entry.id);
+    for (const capture of entry.captures) {
+      if (!object(capture) || 'record' in capture || typeof capture.recordIndex !== 'number' ||
+          !Number.isInteger(capture.recordIndex) || capture.recordIndex < 0 || capture.recordIndex >= table.length) {
+        throw new DiscoveryError(invalid);
+      }
+      used.add(capture.recordIndex);
+    }
+  }
+  if (used.size !== table.length) throw new DiscoveryError(invalid);
+  return table;
+}
+
+function answer(id: keyof RelayResults, entries: unknown[], table: CapturedRecord[], target: string, now: number) {
   const matches = entries.filter(object).filter(entry => entry.id === id);
   const entry = matches[0];
   const result: RelayResults[typeof id] = { rows: [], links: [], note: invalid };
@@ -50,11 +76,11 @@ function answer(id: keyof RelayResults, entries: unknown[], target: string, now:
       for (const capture of entry.captures) {
         if (!object(capture) || capture.source !== 'perma-warc' || capture.userUpload !== false ||
             capture.originalUrl !== target || capture.originalStatus !== 200 || typeof capture.replayUrl !== 'string' ||
-            !Object.hasOwn(dates, capture.replayUrl) || typeof capture.record !== 'string' || !parseHttpsRecord(capture.record)) continue;
+            !Object.hasOwn(dates, capture.replayUrl) || typeof capture.recordIndex !== 'number') continue;
         const ms = archiveTime(capture.capturedAt, now);
         if (ms === undefined || Math.abs(ms - Date.parse(dates[capture.replayUrl])) > 600000) continue;
         // Use the HTTP capture time, not the TimeMap listing time, on the shared whole-second timeline.
-        result.rows.push({ at: Math.floor(ms / 1000), line: capture.record, url: capture.replayUrl });
+        result.rows.push({ at: Math.floor(ms / 1000), record: table[capture.recordIndex], url: capture.replayUrl });
       }
       if (!result.rows.length) return result;
       if (entry.status === 'partial' || result.rows.length !== entry.captures.length) notes.push('Some captures were unusable.');
@@ -62,14 +88,14 @@ function answer(id: keyof RelayResults, entries: unknown[], target: string, now:
   } else if (id !== 'perma' && (entry.status === 'ok' || entry.status === 'partial')) {
     for (const capture of entry.captures) {
       if (!object(capture) || capture.originalUrl !== target || capture.originalStatus !== 200 ||
-          typeof capture.capturedAt !== 'string' || typeof capture.record !== 'string' || !parseHttpsRecord(capture.record)) continue;
+          typeof capture.capturedAt !== 'string' || typeof capture.recordIndex !== 'number') continue;
       const ms = archiveTime(capture.capturedAt, now);
       if (ms === undefined || ms % 1000 !== 0) continue;
       const at = ms / 1000;
       const iso = new Date(ms).toISOString();
       const stamp = iso.slice(0, 19).replace(/\D/g, '');
       const url = `${replay[id]}${stamp}id_/${target}`;
-      if (capture.replayUrl === url) result.rows.push({ at, line: capture.record, url });
+      if (capture.replayUrl === url) result.rows.push({ at, record: table[capture.recordIndex], url });
     }
     if (!result.rows.length) return result;
     if (entry.status === 'partial' || result.rows.length !== entry.captures.length) notes.push('Some captures were unusable.');
@@ -92,20 +118,21 @@ async function lookup(domain: string, selector: string, ph: string, now: number)
   const url = new URL(endpoint);
   url.search = new URLSearchParams({ domain, selector, ph }).toString();
   try {
-    const bytes = await fetchBytes(url, 'application/json', 65536, AbortSignal.timeout(23000));
-    const data: unknown = JSON.parse(octets(bytes));
+    const bytes = await fetchBytes(url, 'application/json', 262144, AbortSignal.timeout(23000));
+    const data: unknown = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
     if (!object(data) || data.relayed !== true || data.domain !== domain || data.selector !== selector ||
         data.ph !== ph || data.url !== target || !Array.isArray(data.witnesses) || data.witnesses.length !== 3) {
       throw new DiscoveryError(invalid);
     }
+    const table = recordTable(data.records, data.witnesses);
     return {
-      ia: answer('ia', data.witnesses, target, now),
-      arquivo: answer('arquivo', data.witnesses, target, now),
-      perma: answer('perma', data.witnesses, target, now),
+      ia: answer('ia', data.witnesses, table, target, now),
+      arquivo: answer('arquivo', data.witnesses, table, target, now),
+      perma: answer('perma', data.witnesses, table, target, now),
     };
   } catch (error) {
-    if (!(error instanceof DiscoveryError || error instanceof SyntaxError)) throw error;
-    const note = error instanceof SyntaxError ? invalid : `Archive relay unavailable: ${error.message}`;
+    if (!(error instanceof DiscoveryError || error instanceof SyntaxError || error instanceof TypeError)) throw error;
+    const note = error instanceof DiscoveryError ? `Archive relay unavailable: ${error.message}` : invalid;
     const missing = { rows: [], links: [], note };
     return { ia: missing, arquivo: missing, perma: missing };
   }

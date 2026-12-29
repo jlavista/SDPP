@@ -420,7 +420,8 @@ export function httpsKeyUrl(domain: string, selector: string, ph: string): strin
 }
 
 export function httpsKeyFile(key: Uint8Array | PrivateKey, domain: string, selector: string, notAfter?: number): string {
-  return core.httpsRecordLine(domain, selector, dnsTxtRecord(key, notAfter)) + '\n';
+  const raw = rawPublicKey(key);
+  return core.httpsRecordLine(domain, selector, dnsTxtRecord(raw, notAfter), raw) + '\n';
 }
 
 export function revocationKeyFile(domain: string, selector: string, algorithm: Algorithm = DEFAULT_ALGORITHM): string {
@@ -436,14 +437,6 @@ export function archivalImprintInput(record: SdppRecord, binding = 'detached'): 
   return plain(rawArchivalImprintInput(core.signingInput(record.unsigned, binding), record.signature, core.from64(record.dnsArchive)));
 }
 
-export function publicKeyUrl(domain: string, selector: string, ph: string): string {
-  return core.publicKeyUrl(domain, selector, ph);
-}
-
-export function publicKeyFile(key: Uint8Array | PrivateKey, domain: string, selector: string): string {
-  return core.publicKeyLine(domain, selector, rawPublicKey(key)) + '\n';
-}
-
 /** Strictly inspect a public file by content. No network requests or assertion of authorization. */
 export function inspectPublicFile(bytes: Uint8Array, expected?: {
   domain: string; selector: string; algorithm: string; fingerprint: string; filename?: string;
@@ -455,7 +448,7 @@ export function inspectPublicFile(bytes: Uint8Array, expected?: {
   return core.inspectPublicFile(bytesArg(bytes, 'bytes'), expected);
 }
 
-/** Pass existing and proposed active files together before writing either extension. */
+/** Pass existing and proposed active JSON files together before publication. */
 export function checkKeyPublications(files: Iterable<Uint8Array>): void {
   const index = new core.PublicationIndex();
   for (const body of files) index.check(inspectPublicFile(body), true);
@@ -897,16 +890,17 @@ export function isVerified(value: Report): boolean {
 }
 
 /**
- * GET httpsKeyUrl(domain, selector, ph): HTTPS only, no credentials, query or referrer, ≤ 512 octets, HTTP 200 and
- * `text/plain`, public destinations only, at most one redirect allowed by redirectAllowed. Returns the body.
+ * GET httpsKeyUrl(domain, selector, ph): HTTPS only, no credentials, query or referrer, ≤ 4096 octets, HTTP 200 and
+ * `application/json`, public destinations only, at most one redirect allowed by redirectAllowed. Returns the body.
  */
 export async function fetchHttpsKey(domain: string, selector: string, ph: string): Promise<Uint8Array> {
   const path = new URL(httpsKeyUrl(domain, selector, ph)).pathname;
-  const body = await publisherGet(domain, path, core.MAX_HTTPS_LINE, HTTPS_DEADLINE_MS, 'Publisher HTTPS key line');
-  const record = core.parseHttpsRecord(core.octets(body).replace(/\r?\n$/, ''));
+  const body = await publisherGet(domain, path, core.MAX_HTTPS_LINE, HTTPS_DEADLINE_MS, 'Publisher HTTPS JSON record');
+  const record = core.parseHttpsBody(core.octets(body));
   if (!record) throw new core.DiscoveryError('Malformed publisher record');
   if (record.domain !== domain) throw new core.DiscoveryError('Publisher domain mismatch');
   if (record.selector !== selector) throw new core.DiscoveryError('Publisher selector mismatch');
+  if (!core.algorithmSpec(record.algorithm)) throw new core.DiscoveryError('Unsupported publisher algorithm');
   if (!record.revoked && record.fingerprint !== ph) throw new core.DiscoveryError('Publisher key hash mismatch');
   return body;
 }

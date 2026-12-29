@@ -1,6 +1,6 @@
 //! Key record witnesses. Only dated raw replays from the two URL indexes count.
 
-use crate::{der, https_key_url, now, publication::capture_line, Error, Record, Result, MAX_HTTPS_KEY_FILE};
+use crate::{der, https_key_url, now, publication::capture_matches, Error, Record, Result, MAX_HTTPS_KEY_FILE};
 use regex::Regex;
 use serde_json::Value;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -11,6 +11,7 @@ use std::time::{Duration, Instant, UNIX_EPOCH};
 type Get = Box<dyn Fn(&str, usize, Option<u64>) -> Result<Vec<u8>> + Sync + Send>;
 
 const INDEX_BYTES: usize = 65536;
+const GZIP_REPLAY_BYTES: usize = 8192;
 const MAX_REPLAYS: usize = 8;
 const INDEX_ROWS: usize = MAX_REPLAYS + 1;
 
@@ -21,6 +22,7 @@ pub struct WitnessPolicy {
     /// Age in seconds below which a public record is `recent`. It never changes the status.
     pub threshold: u64,
     /// Optional transport: URL, byte limit and expected replay time (`None` for an index).
+    /// Reject redirects, require HTTP 200 and `application/json` for replays, and return decoded bytes.
     pub get: Option<Get>,
 }
 
@@ -158,15 +160,41 @@ fn get(id: &str, url: &str, limit: usize, at: Option<u64>, deadline: Instant) ->
         }
         Err(e) => return Err(Error::Network(e.to_string())),
     };
-    if response.status() != 200 || !response.header("content-encoding").unwrap_or("identity").eq_ignore_ascii_case("identity")
+    let encoding = response.header("content-encoding").unwrap_or("identity").to_owned();
+    if response.status() != 200 || response.all("content-encoding").len() > 1
+        || (at.is_none() && !encoding.eq_ignore_ascii_case("identity"))
+        || (at.is_some() && !crate::doh::has_media_type(&response, "application/json"))
         || (at.is_some() && response.header("Memento-Datetime").is_some_and(|v| http_date(v) != at))
     {
         return Err(Error::Network("Unusable witness response".into()));
+    }
+    if at.is_some() {
+        return replay_bytes(response.into_reader(), &encoding, deadline);
     }
     let mut body = Vec::new();
     response.into_reader().take(limit as u64 + 1).read_to_end(&mut body)?;
     if Instant::now() > deadline {
         return Err(Error::Network("Witness lookup timed out".into()));
+    }
+    Ok(body)
+}
+
+fn replay_bytes(reader: impl Read, encoding: &str, deadline: Instant) -> Result<Vec<u8>> {
+    let mut body = Vec::new();
+    if encoding.eq_ignore_ascii_case("gzip") {
+        let mut wire = Vec::new();
+        reader.take(GZIP_REPLAY_BYTES as u64 + 1).read_to_end(&mut wire)?;
+        if wire.len() > GZIP_REPLAY_BYTES || Instant::now() > deadline {
+            return Err(Error::Network("Oversized or late gzip replay".into()));
+        }
+        flate2::read::MultiGzDecoder::new(wire.as_slice()).take(MAX_HTTPS_KEY_FILE as u64 + 1).read_to_end(&mut body)?;
+    } else if encoding.eq_ignore_ascii_case("identity") {
+        reader.take(MAX_HTTPS_KEY_FILE as u64 + 1).read_to_end(&mut body)?;
+    } else {
+        return Err(Error::Network("Unsupported replay encoding".into()));
+    }
+    if body.len() > MAX_HTTPS_KEY_FILE || Instant::now() > deadline {
+        return Err(Error::Network("Replay exceeds size or time limit".into()));
     }
     Ok(body)
 }
@@ -241,8 +269,8 @@ fn read(id: &str, target: &str, expected: &str, clock: u64, hook: Option<&Get>) 
         for (at, stamp) in stamps.into_iter().rev().take(MAX_REPLAYS) {
             let url = format!("{replay}{stamp}id_/{target}");
             let body = fetch(&url, MAX_HTTPS_KEY_FILE, Some(at))?;
-            if let Ok(line) = capture_line(&body) {
-                observations.push(Observation { at, url, matches: line == expected });
+            if let Ok(matches) = capture_matches(&body, expected) {
+                observations.push(Observation { at, url, matches });
             }
         }
         Ok(())
@@ -289,4 +317,33 @@ pub(crate) fn check(record: &Record, ph: &str, line: &str, policy: &WitnessPolic
         jobs.into_iter().map(|job| job.join().expect("witness thread panicked")).collect()
     });
     WitnessReport::assess(rows, clock, policy)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use flate2::{Compression, GzBuilder};
+    use std::io::Write;
+
+    #[test]
+    fn gzip_replay_preserves_bytes_and_enforces_both_limits() {
+        fn gzip(body: &[u8], filename_len: usize) -> Vec<u8> {
+            let mut encoder = GzBuilder::new().filename(vec![b'x'; filename_len]).write(Vec::new(), Compression::default());
+            encoder.write_all(body).unwrap();
+            encoder.finish().unwrap()
+        }
+        let deadline = Instant::now() + Duration::from_secs(5);
+        let body = crate::https_key_file(&[251; 2592], "example.org", "key1", None).unwrap().into_bytes();
+        let wire = gzip(&body, 1);
+        assert_eq!(replay_bytes(wire.as_slice(), "gzip", deadline).unwrap(), body);
+        assert_eq!(replay_bytes(wire.as_slice(), "identity", deadline).unwrap(), wire);
+        assert!(replay_bytes(wire.as_slice(), "gzip, gzip", deadline).is_err());
+        assert!(replay_bytes(wire.as_slice(), "gzip", Instant::now() - Duration::from_secs(1)).is_err());
+        assert!(replay_bytes(&wire[..wire.len() - 1], "gzip", deadline).is_err());
+        assert_eq!(replay_bytes(gzip(&[0; 4096], 1).as_slice(), "gzip", deadline).unwrap().len(), 4096);
+        assert!(replay_bytes(gzip(&[0; 4097], 1).as_slice(), "gzip", deadline).is_err());
+        let padding = 8192 - wire.len() + 1;
+        assert_eq!(replay_bytes(gzip(&body, padding).as_slice(), "GZip", deadline).unwrap(), body);
+        assert!(replay_bytes(gzip(&body, padding + 1).as_slice(), "gzip", deadline).is_err());
+    }
 }

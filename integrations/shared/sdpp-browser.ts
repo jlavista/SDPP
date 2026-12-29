@@ -2,12 +2,12 @@
 // Runs entirely in the administrator's browser: private keys are generated and used locally
 // and are never sent to the CMS server or database.
 import {
-  base64, DEFAULT_ALGORITHM, httpsKeyUrl, httpsLineMatches, httpsRecordLine, keyRecordLine, octets, owner, parseKeyRecord, publicKeyLine, publicKeyUrl,
+  base64, DEFAULT_ALGORITHM, httpsKeyUrl, httpsRecordLine, httpsRecordProblem, keyRecordLine, owner, parseKeyRecord,
   revocationLine, utf8, type Algorithm,
 } from '../../web/core';
-import { readRecord } from './publication';
+export { formBody, readRecord } from './publication';
 import {
-  checkPublicKeyFile, checkPublicRecord, pubFinding, publicRecordFinding, suggestedDnsHost, suggestNextSelector,
+  checkPublicRecord, publicRecordFinding, suggestedDnsHost, suggestNextSelector,
   verdict as domainVerdict, witnessFileWarning,
 } from '../../web/domain-helpers';
 import { diagnoseAgreement, type Provider } from '../../web/doh';
@@ -15,7 +15,7 @@ import {
   exportPrivateKey, generateKey, keyFileLabel, loadKeyFile, MAX_KEY_FILE, PassphraseError, publicKeyOf, type KeyFile,
   type KeyLabel, type PrivateKey,
 } from '../../web/keyfile';
-import { inspectPublicKeyFile, inspectPublisherHttps } from '../../web/network';
+import { inspectPublisherHttps } from '../../web/network';
 import { inputDomain } from '../../web/results';
 import { signFile, signedName, type SignOptions, type SignResult } from '../../web/sign-core';
 export { addSigningEvidence } from '../../web/sign-evidence';
@@ -24,9 +24,9 @@ export { signerName } from '../../web/results';
 import type { Assessment } from '../../web/witness';
 
 export {
-  base64, checkPublicKeyFile, DEFAULT_ALGORITHM, exportPrivateKey, generateKey, httpsKeyUrl, httpsRecordLine, keyFileLabel,
-  keyRecordLine, loadKeyFile, MAX_KEY_FILE, owner, PassphraseError, pubFinding, publicKeyOf, publicKeyUrl,
-  readRecord, revocationLine, signedName, signFile, suggestedDnsHost, suggestNextSelector, utf8,
+  base64, DEFAULT_ALGORITHM, exportPrivateKey, generateKey, httpsKeyUrl, httpsRecordLine, keyFileLabel,
+  keyRecordLine, loadKeyFile, MAX_KEY_FILE, owner, PassphraseError, publicKeyOf,
+  revocationLine, signedName, signFile, suggestedDnsHost, suggestNextSelector, utf8,
 };
 export type { Algorithm, KeyFile, KeyLabel, PrivateKey, SignOptions, SignResult };
 
@@ -39,12 +39,10 @@ export interface PublicKeyBundle {
   shortHost: string;
   dnsHint: string;
   txt: string;
-  httpsTxt: string;
-  pub: string;
+  json: string;
   ph: string;
   revocation: string;
-  httpsTxtUrl: string;
-  httpsPubUrl: string;
+  httpsUrl: string;
 }
 
 /** A new key: its public records and its private key file. */
@@ -64,18 +62,16 @@ function publicBundle(domain: string, selector: string, algorithm: Algorithm, pu
     shortHost: host.shortHost,
     dnsHint: host.hint,
     txt,
-    httpsTxt: httpsRecordLine(domain, selector, txt),
-    pub: publicKeyLine(domain, selector, pubBytes),
+    json: httpsRecordLine(domain, selector, txt, pubBytes),
     ph,
     revocation: revocationLine(algorithm),
-    httpsTxtUrl: httpsKeyUrl(domain, selector, ph),
-    httpsPubUrl: publicKeyUrl(domain, selector, ph),
+    httpsUrl: httpsKeyUrl(domain, selector, ph),
   };
 }
 
 /**
  * Generates a new ML-DSA key in the browser and returns its key file, labeled with the domain and selector it signs
- * as and encrypted with the passphrase, plus the public TXT/PUB records.
+ * as and encrypted with the passphrase, plus the DNS TXT value and publisher JSON.
  */
 export async function createKeyBundle(
   domain: string,
@@ -129,7 +125,6 @@ export interface LiveCheckResult {
   resolvers: readonly string[];
   publicRecord?: Assessment;
   httpsMatched: boolean;
-  pubPresent: boolean;
   warnings: string[];
 }
 
@@ -148,11 +143,11 @@ export async function checkDomainLive(
 
   const dns = await diagnoseAgreement(ownerName, provider);
   const { diag, key } = dns;
-  const v = domainVerdict(dns, undefined, pubFinding(dns, undefined), cleanDomain, cleanSelector, ownerName);
+  const v = domainVerdict(dns, undefined, cleanDomain, cleanSelector, ownerName);
   const result: LiveCheckResult = {
     ok: false, verdict: 'dns-invalid', badge: v.badge, summary: v.summary,
     dnsState: diag.state, dnsFound: key?.line, notAfter: key?.notAfter ?? undefined, resolvers: diag.resolvers ?? [provider],
-    httpsMatched: false, pubPresent: false, warnings,
+    httpsMatched: false, warnings,
   };
   if (diag.state === 'indeterminate') return { ...result, verdict: 'dns-indeterminate' };
   if (!key) return { ...result, verdict: 'dns-missing' };
@@ -164,14 +159,12 @@ export async function checkDomainLive(
       summary: `DNS TXT record at ${ownerName} does not match this selector's configured key record. Do not overwrite it; use a fresh selector.` };
   }
 
-  const [record, txt, pub] = await Promise.all([
+  const [record, file] = await Promise.all([
     diag.state === 'insecure' && options.witnesses !== false
       ? checkPublicRecord(cleanDomain, cleanSelector, key.line) : undefined,
     options.website ? inspectPublisherHttps(cleanDomain, cleanSelector, key.fingerprint) : undefined,
-    options.website ? inspectPublicKeyFile(cleanDomain, cleanSelector, key.fingerprint) : undefined,
   ]);
-  const file = pubFinding(dns, pub);
-  const setup = domainVerdict(dns, txt, file, cleanDomain, cleanSelector, ownerName, record);
+  const setup = domainVerdict(dns, file, cleanDomain, cleanSelector, ownerName, record);
   result.ok = setup.kind === 'verified';
   result.badge = setup.badge;
   result.summary = setup.summary;
@@ -182,23 +175,12 @@ export async function checkDomainLive(
     result.publicRecord = record;
     result.summary += ` ${finding.summary} ${finding.details.join(' ')}`;
   }
-  if (txt && pub) {
-    result.httpsMatched = txt.ok && !!txt.body && httpsLineMatches(txt.body, httpsRecordLine(cleanDomain, cleanSelector, key.line));
-    const warning = witnessFileWarning(txt);
-    if (!txt.ok) warnings.push(txt.reason);
-    else if (!result.httpsMatched) {
-      try {
-        const actual = readRecord(octets(txt.body!), cleanDomain, cleanSelector);
-        warnings.push(actual.algorithm !== key.algorithm ? 'Website .txt algorithm mismatch.'
-          : actual.ph !== key.fingerprint ? 'Website .txt key hash mismatch.' : 'Website .txt cutoff mismatch.');
-      } catch (err) {
-        warnings.push(`Website .txt: ${err instanceof Error ? err.message : 'Malformed record'}.`);
-      }
-    }
-    else if (warning) warnings.push(warning);
-    else result.summary += ' The website .txt matches DNS.';
-    result.pubPresent = file.kind === 'verified';
-    if (file.kind === 'warn') warnings.push(file.summary);
+  if (file) {
+    const problem = !file.ok ? file.reason : !file.body ? 'Empty response'
+      : httpsRecordProblem(file.body, cleanDomain, cleanSelector, key) || witnessFileWarning(file);
+    result.httpsMatched = !problem;
+    if (problem) warnings.push(`Website JSON: ${problem}`);
+    else result.summary += ' The website JSON matches DNS.';
   }
   return result;
 }

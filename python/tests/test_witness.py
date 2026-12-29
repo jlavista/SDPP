@@ -1,26 +1,62 @@
+from contextlib import nullcontext
+import gzip
 import json
 from pathlib import Path
+import time
 from urllib.parse import parse_qs, urlsplit
 
+import httpx
 import pytest
 
 import sdpp
 from sdpp import cli, core, doh, witness, witness_publish
 from support import DOMAIN, KEY87, TXT, pq_fixture, samples
 
-F = pq_fixture("sdpp-witness-cases-02.json")
+F = pq_fixture("sdpp-witness-cases-03.json")
 LINE = TXT["key1._sdpp.example.org"]
 PH = sdpp.key_fingerprint(KEY87)
 URL = sdpp.https_key_url(DOMAIN, "key1", PH)
-LABELED = sdpp.https_key_file(KEY87, DOMAIN, "key1").removesuffix("\n")
+LABELED = sdpp.https_key_file(KEY87, DOMAIN, "key1")
+TARGET = witness.Target(DOMAIN, "key1", LINE, PH)
+
+
+def test_gzip_only_for_exact_archive_replays(monkeypatch):
+    raw = LABELED.encode()
+    zipped = gzip.compress(raw)
+    at = F["captures"]["old"]["at"]
+
+    def fetch(body, *, encoding="gzip", status=200, mime="application/json; charset=utf-8", date=None, stamp=at):
+        headers = {"Content-Encoding": encoding, "Content-Type": mime}
+        if date:
+            headers["Memento-Datetime"] = date
+        response = httpx.Response(status, headers=headers, stream=httpx.ByteStream(body))
+        monkeypatch.setattr(httpx, "stream", lambda *a, **kw: nullcontext(response))
+        return witness._get("ia", "https://web.archive.org/test", 4096, time.monotonic() + 4, stamp)
+
+    assert fetch(zipped) == fetch(raw, encoding="identity") == raw
+    assert fetch(gzip.compress(b"x" * 4096)) == b"x" * 4096
+    # Grow the gzip comment without changing either the decoded body or its checksum.
+    def padded(size):
+        return zipped[:3] + b"\x10" + zipped[4:10] + b"x" * (size - len(zipped) - 1) + b"\0" + zipped[10:]
+
+    assert fetch(padded(8192)) == raw
+    for bad in (padded(8193), gzip.compress(b"x" * 4097), gzip.compress(b"x" * 1_000_000),
+                zipped[:-1], zipped[:-8] + bytes(8), zipped + b"!", zipped + gzip.compress(b""), raw, b""):
+        with pytest.raises(sdpp.DiscoveryError):
+            fetch(bad)
+    for kwargs in ({"stamp": None}, {"status": 404}, {"mime": "text/plain"}, {"encoding": "gzip, gzip"},
+                   {"encoding": "br"}, {"date": "Sun, 22 Nov 2026 00:00:00 GMT"}):
+        with pytest.raises(sdpp.DiscoveryError):
+            fetch(zipped, **kwargs)
 
 
 @pytest.mark.parametrize("case", F["cases"], ids=lambda c: c["id"])
 def test_timeline(case):
+    assert (TARGET.url, LINE, LABELED) == (F["url"], F["record"], F["https_record"] + "\n")
     groups = {}
     for name in case["captures"]:
         c = F["captures"][name]
-        obs = witness.observation(F["url"], F["https_record"], c["url"], c["status"], c["at"],
+        obs = witness.observation(TARGET, c["url"], c["status"], c["at"],
                                   c["body"].encode(), "", F["now"])
         if obs:
             groups.setdefault(c["id"], []).append(obs)
@@ -54,7 +90,7 @@ def test_discovery(case):
         r = replies[provider]
         if r == "timeout":
             raise TimeoutError
-        line = {"revoked": "v=SDPP1; a=mldsa87; ph=", "changed": F["record"]}.get(r, LINE)
+        line = {"revoked": "v=SDPP1; a=mldsa87; ph=", "changed": LINE + "; na=42"}.get(r, LINE)
         return core.Answer((line,), r if r in ("secure", "indeterminate") else "insecure")
 
     def get(i, url, *args):
@@ -78,7 +114,7 @@ def test_profiles_and_conflict(monkeypatch):
             index = json.dumps(F["indexes"]["ia"]) if i == "ia" else F["indexes"][i]
             return index.replace(F["url"], URL).encode()
         assert url.endswith("id_/" + URL)
-        return (replay[i] + "\n").encode()
+        return replay[i].encode()
 
     def verify(**kwargs):
         return sdpp.verify(b"news", sidecar=sidecar, lookup_provider=lambda n, r: core.Answer((LINE,), "insecure"),
@@ -92,7 +128,7 @@ def test_profiles_and_conflict(monkeypatch):
     assert row.status == sdpp.VERIFIED_PUBLIC_RECORD and row.recent is True and "recent" in row.reason
     assert ("", "WARNING: the oldest matching copy is less than 40 days old; make sure you expect a new key") in cli._witness_rows(row)
     assert row.witnesses[-1].links == ("https://perma.cc/AB12-CD34",)
-    replay["arquivo"] = F["https_record"]
+    replay["arquivo"] = F["captures"]["changed"]["body"]
     assert verify().records[0].status == sdpp.UNABLE_TO_VERIFY
 
 
@@ -113,7 +149,7 @@ def test_latest_index_window_keeps_newest_conflict(identifier):
             return b"\n".join(json.dumps({"timestamp": stamp, "url": URL, "status": 200}).encode()
                               for stamp in stamps[:-10:-1])
         replays.append(at)
-        return (LABELED.replace(PH, "") if stamps[-1] in url else LABELED).encode()
+        return (sdpp.https_revocation_file(DOMAIN, "key1") if stamps[-1] in url else LABELED).encode()
 
     report = witness.check(DOMAIN, "key1", LINE, ids=[identifier], now=F["now"], get=get)
     assert len(replays) == 8 and replays == sorted(replays, reverse=True)
@@ -123,7 +159,7 @@ def test_latest_index_window_keeps_newest_conflict(identifier):
     assert "Oversized" in big.witnesses[0].note and not big.witnesses[0].observations
 
 
-@pytest.mark.parametrize("case", pq_fixture("sdpp-cli-publication-00.json")["save"], ids=lambda c: c["id"])
+@pytest.mark.parametrize("case", pq_fixture("sdpp-cli-publication-01.json")["save"], ids=lambda c: c["id"])
 def test_witness_save_cli_contract(case, tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(Path, "home", lambda: tmp_path)
     monkeypatch.setattr(doh, "agreement", lambda _: core.Answer((case["dns"],), "insecure",

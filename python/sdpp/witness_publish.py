@@ -1,6 +1,7 @@
 """Publisher-only witness requests and local, per-key public locator storage."""
 from __future__ import annotations
 
+from datetime import datetime, timezone
 import hashlib
 import json
 import os
@@ -80,8 +81,9 @@ def _wayback(url, auth, expected, row):
             if receipt.get("original_url") != url or not isinstance(stamp, str):
                 raise core.DiscoveryError("Missing or mismatched captured URL")
             pointer = core.check_witness_pointer("ia:" + stamp)
+            at = int(datetime.strptime(stamp, "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc).timestamp())
             if witness._get("ia", f"{witness.REPLAY['ia']}{stamp}id_/{url}", core.MAX_HTTPS_KEY,
-                            time.monotonic() + 8) != expected:
+                            time.monotonic() + 8, at) != expected:
                 raise core.DiscoveryError("Captured bytes differ from the live key file")
             row.update(status="archived", pointer=pointer, link=f"{witness.REPLAY['ia']}{stamp}/{url}")
             return
@@ -101,7 +103,7 @@ def save(domain, selector, key, ids, *, ph=None, confirm=False, pointer=None):
     ph = core.publication_ph(key, ph)
     url = doh.https_key_url(domain, selector, ph)
     expected = doh.fetch_https_key(domain, selector, ph, exact_url=True)
-    core.validate_key_file(expected, domain, selector, None, ph, core.key_file_stem(ph) + ".txt", dns_txt=key)
+    core.validate_key_file(expected, domain, selector, None, ph, core.key_file_stem(ph) + ".json", dns_txt=key)
     access, secret = os.getenv("IA_ACCESS_KEY"), os.getenv("IA_SECRET_KEY")
     api_key = os.getenv("PERMA_API_KEY")
     results = []

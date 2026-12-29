@@ -196,7 +196,7 @@ func TestLocalDNSSEC(t *testing.T) {
 
 func TestWireAssurance(t *testing.T) {
 	var f dnsFixture
-	readFixture(t, "sdpp-dns-assurance-cases-01.json", &f)
+	readFixture(t, "sdpp-dns-assurance-cases-02.json", &f)
 	if len(f.WireCases) == 0 {
 		t.Fatal("no DNS wire cases")
 	}
@@ -266,8 +266,8 @@ func stubGet(t *testing.T, get *func(host, path string, deadline time.Time) (int
 }
 
 func TestFetchHTTPSKeyRedirects(t *testing.T) {
-	const path = "/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2.txt"
-	const body = "v=SDPP1; a=mldsa87; ph=AAAA\n"
+	const path = "/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2.json"
+	body := vectorByID(t, "mldsa87-detached").HTTPSBody
 	www := "https://www.example.org" + path
 	type replies = map[string]publisherReply
 	for _, c := range []struct {
@@ -340,18 +340,20 @@ func TestResponseBytes(t *testing.T) {
 		n       int
 		ok      bool
 	}{
-		{200, "text/plain", "", MaxHTTPSKeyFile, true},
-		{200, "text/plain; charset=utf-8", "", 10, true},
-		{200, "Text/Plain", "identity", 10, true},
-		{200, "text/plain", "", 0, true},
-		{200, "text/plain", "", MaxHTTPSKeyFile + 1, false},
+		{200, "application/json", "", MaxHTTPSKeyFile, true},
+		{200, "application/json; charset=utf-8", "", 10, true},
+		{200, "application/json; charset", "", 10, false},
+		{200, "Application/JSON", "identity", 10, true},
+		{200, "application/json", "", 0, true},
+		{200, "application/json", "", MaxHTTPSKeyFile + 1, false},
+		{200, "text/plain", "", 10, false},
 		{200, "text/html", "", 10, false},
 		{200, "", "", 10, false},
-		{200, "text/plain", "gzip", 10, false},
-		{404, "text/plain", "", 10, false},
-		{204, "text/plain", "", 0, false},
+		{200, "application/json", "gzip", 10, false},
+		{404, "application/json", "", 10, false},
+		{204, "application/json", "", 0, false},
 	} {
-		body, err := responseBytes(resp(c.status, c.ct, c.enc, c.n), "text/plain", MaxHTTPSKeyFile, deadline)
+		body, err := responseBytes(resp(c.status, c.ct, c.enc, c.n), "application/json", MaxHTTPSKeyFile, deadline)
 		if c.ok != (err == nil) || (c.ok && len(body) != c.n) {
 			t.Errorf("%+v: %d octets, %v", c, len(body), err)
 		}
@@ -359,25 +361,23 @@ func TestResponseBytes(t *testing.T) {
 			t.Errorf("%+v: %v is not a discovery error", c, err)
 		}
 	}
-	if _, err := responseBytes(resp(200, "text/plain", "", 10), "text/plain", MaxHTTPSKeyFile, time.Now().Add(-time.Second)); err == nil {
+	if _, err := responseBytes(resp(200, "application/json", "", 10), "application/json", MaxHTTPSKeyFile, time.Now().Add(-time.Second)); err == nil {
 		t.Error("expired deadline accepted")
 	}
-	multiEnc := resp(200, "text/plain", "identity", 10)
+	multiEnc := resp(200, "application/json", "identity", 10)
 	multiEnc.Header.Add("Content-Encoding", "gzip")
-	if _, err := responseBytes(multiEnc, "text/plain", MaxHTTPSKeyFile, deadline); err == nil {
+	if _, err := responseBytes(multiEnc, "application/json", MaxHTTPSKeyFile, deadline); err == nil {
 		t.Error("multiple Content-Encoding headers accepted")
 	}
-	line := "v=SDPP1; a=mldsa87; ph=AAAA"
-	if !httpsLineMatches([]byte(line), line) || !httpsLineMatches([]byte(line+"\n"), line) || !httpsLineMatches([]byte(line+"\r\n"), line) {
-		t.Error("valid HTTPS key-file line rejected")
-	}
-	if httpsLineMatches([]byte(line+"\r"), line) {
-		t.Error("HTTPS key-file with bare CR accepted")
+	multiType := resp(200, "application/json", "", 10)
+	multiType.Header.Add("Content-Type", "text/plain")
+	if _, err := responseBytes(multiType, "application/json", MaxHTTPSKeyFile, deadline); err == nil {
+		t.Error("ambiguous Content-Type accepted")
 	}
 	if alt := alternateHost("www.com"); alt != "" {
 		t.Errorf("alternateHost(www.com) = %q, want empty", alt)
 	}
-	if RedirectAllowed("www.com", "key1", abcPH, 301, "https://www.www.com/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2.txt") {
+	if RedirectAllowed("www.com", "key1", abcPH, 301, "https://www.www.com/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2.json") {
 		t.Error("RedirectAllowed accepted www.com -> www.www.com")
 	}
 }
@@ -389,7 +389,7 @@ func TestPublicHostAndRedirectStatus(t *testing.T) {
 			t.Errorf("publicHost(%q) != %v", host, ok)
 		}
 	}
-	loc := "https://www.example.org/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2.txt"
+	loc := "https://www.example.org/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2.json"
 	for status, ok := range map[int]bool{200: false, 300: false, 301: true, 302: true, 303: false, 304: false, 307: true, 308: true} {
 		if RedirectAllowed("example.org", "key1", abcPH, status, loc) != ok {
 			t.Errorf("status %d: want %v", status, ok)
@@ -400,18 +400,18 @@ func TestPublicHostAndRedirectStatus(t *testing.T) {
 		{"example.org", "Key2", loc},
 		{"example.org", "key1", loc + "?"},
 		{"example.org", "key1", loc + "#"},
-		{"example.org", "key1", "//www.example.org:80/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2.txt"},
-		{"example.org", "key1", "https://www.example.org:/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2.txt"},
-		{"example.org", "key1", "https://www.example.org:0443/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2.txt"},
-		{"example.org", "key1", "https://www.example.org/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2%2etxt"},
+		{"example.org", "key1", "//www.example.org:80/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2.json"},
+		{"example.org", "key1", "https://www.example.org:/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2.json"},
+		{"example.org", "key1", "https://www.example.org:0443/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2.json"},
+		{"example.org", "key1", "https://www.example.org/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2%2ejson"},
 	} {
 		if RedirectAllowed(c[0], c[1], abcPH, 301, c[2]) {
 			t.Errorf("%q allowed", c)
 		}
 	}
 	// Reference resolution (RFC 3986 section 5.2) applies, including dot-segment removal.
-	for _, l := range []string{"//www.example.org/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2.txt", "https://www.example.org/.well-known/sdpp/./3wxt-limt-mf5l-vtcb-one2.txt",
-		"https://www.example.org/.well-known/x/../sdpp/3wxt-limt-mf5l-vtcb-one2.txt"} {
+	for _, l := range []string{"//www.example.org/.well-known/sdpp/3wxt-limt-mf5l-vtcb-one2.json", "https://www.example.org/.well-known/sdpp/./3wxt-limt-mf5l-vtcb-one2.json",
+		"https://www.example.org/.well-known/x/../sdpp/3wxt-limt-mf5l-vtcb-one2.json"} {
 		if !RedirectAllowed("example.org", "key1", abcPH, 301, l) {
 			t.Errorf("%q rejected", l)
 		}

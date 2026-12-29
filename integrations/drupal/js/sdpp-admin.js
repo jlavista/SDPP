@@ -43,8 +43,8 @@
           const host = sdpp.suggestedDnsHost(domain, selector);
           if (ownerEl) ownerEl.textContent = host.shortHost;
           if (hintEl) hintEl.textContent = `${host.hint} (Full DNS name: ${host.fullHost})`;
-          const body = document.getElementById('sdpp-field-txt')?.value;
-          if (dnsEl && body) dnsEl.textContent = sdpp.readRecord(body, domain, selector).dns;
+          const json = document.getElementById('sdpp-field-json')?.value;
+          if (dnsEl && json) dnsEl.textContent = sdpp.readRecord(sdpp.formBody(json), domain, selector).dns;
         } catch {
           if (ownerEl) ownerEl.textContent = `${selector}._sdpp.${domain}`;
         }
@@ -92,16 +92,14 @@
             // Clear passphrase fields immediately so they are never sent in Drupal's form POST.
             if (pass1El) pass1El.value = '';
             if (pass2El) pass2El.value = '';
-            const txtEl = document.getElementById('sdpp-field-txt');
-            const pubEl = document.getElementById('sdpp-field-pub');
+            const jsonEl = document.getElementById('sdpp-field-json');
             if (domainEl) domainEl.value = bundle.domain;
-            if (txtEl) txtEl.value = bundle.httpsTxt;
-            if (pubEl) pubEl.value = bundle.pub;
+            if (jsonEl) jsonEl.value = bundle.json;
             await refreshDnsHint();
             setStatus(
               status,
               'ok',
-              `Key created for selector "${bundle.selector}"! Keep ${bundle.selector}.pem offline, click "Save configuration" below to publish ${bundle.httpsTxtUrl}, and add the DNS TXT record.`,
+              `Key created for selector "${bundle.selector}"! Keep ${bundle.selector}.pem offline, click "Save configuration" below to publish ${bundle.httpsUrl}, and add the DNS TXT record.`,
             );
           } catch (err) {
             setStatus(status, 'error', err?.message || String(err));
@@ -112,7 +110,7 @@
       const checkBtn = context.querySelector('#sdpp-wiz-check');
       if (checkBtn && !checkBtn.dataset.sdppBound) {
         checkBtn.dataset.sdppBound = '1';
-        for (const name of ['domain', 'selector', 'txt']) {
+        for (const name of ['domain', 'selector', 'json']) {
           document.getElementById(`sdpp-field-${name}`)?.addEventListener('input', refreshDnsHint);
         }
         refreshDnsHint();
@@ -120,7 +118,7 @@
           const status = document.getElementById('sdpp-check-status');
           const domain = (document.getElementById('sdpp-field-domain')?.value || '').trim();
           const selector = (document.getElementById('sdpp-field-selector')?.value || '').trim();
-          const txt = document.getElementById('sdpp-field-txt')?.value;
+          const json = document.getElementById('sdpp-field-json')?.value;
           if (!domain || !selector) {
             setStatus(status, 'error', 'Enter a domain and selector first.');
             return;
@@ -128,7 +126,7 @@
           try {
             setStatus(status, 'info', `Checking ${domain} (${selector})...`);
             const sdpp = await loadSdpp();
-            const dns = txt ? sdpp.readRecord(txt, domain, selector).dns : undefined;
+            const dns = json ? sdpp.readRecord(sdpp.formBody(json), domain, selector).dns : undefined;
             const res = await sdpp.checkDomainLive(domain, selector, dns, undefined, {
               witnesses: document.getElementById('sdpp-check-witnesses').checked,
               website: document.getElementById('sdpp-check-site').checked,

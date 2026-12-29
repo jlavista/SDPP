@@ -218,33 +218,43 @@ public static class Sdpp
         return stem.ToString();
     }
 
-    private static string WellKnown(string domain, string selector, string ph, string extension)
+    /// <summary><c>https://&lt;domain&gt;/.well-known/sdpp/&lt;hash-stem&gt;.json</c>.</summary>
+    public static string HttpsKeyUrl(string domain, string selector, string ph)
     {
         Core.Owner(domain, selector);
-        return $"https://{domain}/.well-known/sdpp/{KeyFileStem(ph)}{extension}";
+        return $"https://{domain}/.well-known/sdpp/{KeyFileStem(ph)}.json";
     }
 
-    /// <summary><c>https://&lt;domain&gt;/.well-known/sdpp/&lt;hash-stem&gt;.txt</c>.</summary>
-    public static string HttpsKeyUrl(string domain, string selector, string ph) => WellKnown(domain, selector, ph, ".txt");
-
-    private static string KeyFileHeader(string domain, string selector)
+    private static string KeyFileHeader(string domain, string selector, string algorithm)
     {
         Core.Owner(domain, selector);
-        return $"v=SDPP1; d={domain}; s={selector}; ";
+        return $$"""{"v":"SDPP1","d":"{{domain}}","s":"{{selector}}","a":"{{algorithm}}",""";
     }
 
-    /// <summary>The labelled HTTPS key file, with an optional retirement cutoff, ending in one LF.</summary>
-    public static string HttpsKeyFile(byte[] publicKey, string domain, string selector, long? notAfter = null) =>
-        KeyFileHeader(domain, selector) + Core.KeyRecordFields(publicKey, notAfter) + "\n";
+    /// <summary>Canonical publisher JSON with an optional retirement cutoff and exactly one LF.</summary>
+    public static string HttpsKeyFile(byte[] publicKey, string domain, string selector, long? notAfter = null)
+    {
+        Core.CheckNotAfter(notAfter);
+        var cutoff = notAfter is null ? "" : ",\"na\":" + notAfter.Value.ToString(CultureInfo.InvariantCulture);
+        return KeyFileHeader(domain, selector, KeyAlgorithm(publicKey))
+            + $"\"p\":\"{Core.B64(publicKey)}\",\"ph\":\"{KeyFingerprint(publicKey)}\"{cutoff}}}\n";
+    }
 
-    /// <summary><c>https://&lt;domain&gt;/.well-known/sdpp/&lt;hash-stem&gt;.pub</c>.</summary>
-    public static string PublicKeyUrl(string domain, string selector, string ph) => WellKnown(domain, selector, ph, ".pub");
+    /// <summary>JSON revocation for the URL derived from the saved original fingerprint.</summary>
+    public static string RevocationHttpsKeyFile(string domain, string selector, string originalPh, string algorithm)
+    {
+        KeyFileStem(originalPh);
+        return KeyFileHeader(domain, selector, Alg.Require(algorithm).Name) + "\"ph\":\"\"}\n";
+    }
 
-    /// <summary>Labelled optional key download at <see cref="PublicKeyUrl"/>; never a source of authorization.</summary>
+    /// <summary>Alias of <see cref="HttpsKeyUrl"/>.</summary>
+    public static string PublicKeyUrl(string domain, string selector, string ph) => HttpsKeyUrl(domain, selector, ph);
+
+    /// <summary>Alias of <see cref="HttpsKeyFile"/> without a retirement cutoff.</summary>
     public static string PublicKeyFile(byte[] publicKey, string domain, string selector) =>
-        KeyFileHeader(domain, selector) + $"a={KeyAlgorithm(publicKey)}; p={Core.B64(publicKey)}\n";
+        HttpsKeyFile(publicKey, domain, selector);
 
-    /// <summary>Inspect either file by content only, without a lookup or an authorization decision.</summary>
+    /// <summary>Inspect publisher JSON by content only, without a lookup or an authorization decision.</summary>
     public static PublishedKey InspectKeyFile(byte[] body) => PublishedKey.Parse(body, PublishedKey.Source.Offline);
 
     /// <summary>Check an active file against the original publisher, full digest and requested filename, not the archive host.</summary>
@@ -269,10 +279,9 @@ public static class Sdpp
                 throw new SdppDiscoveryException("Selector reuse at " + name);
             owners[name] = file.Ph;
             var target = HttpsKeyUrl(file.Domain, file.Selector, file.Ph);
-            if (files.TryGetValue(target, out var prior) && (prior.Selector != file.Selector || prior.Ph != file.Ph
-                || prior.Algorithm != file.Algorithm || (prior.PublicKeyBase64 is null && file.PublicKeyBase64 is null && prior != file)))
+            if (files.TryGetValue(target, out var prior) && prior != file)
                 throw new SdppDiscoveryException("Conflicting key files for " + target);
-            if (file.PublicKeyBase64 is null || prior is null) files[target] = file;
+            files[target] = file;
         }
     }
 
@@ -539,14 +548,14 @@ public static class Sdpp
         Doh.Lookup(Core.Owner(domain, selector), CheckResolver(resolver));
 
     /// <summary>
-    /// GET <see cref="HttpsKeyUrl"/> and return the body: HTTPS only, no credentials, query or referrer, at most 512 octets,
-    /// HTTP 200 and <c>text/plain</c>, following at most one redirect allowed by <see cref="RedirectAllowed"/>.
+    /// GET <see cref="HttpsKeyUrl"/> and return the body: HTTPS only, no credentials, query or referrer, at most 4096 octets,
+    /// HTTP 200 and <c>application/json</c>, following at most one redirect allowed by <see cref="RedirectAllowed"/>.
     /// </summary>
     public static byte[] FetchHttpsKey(string domain, string selector, string ph) => Doh.FetchHttpsKey(domain, selector, ph);
 
     /// <summary>
     /// Whether a publisher HTTPS redirect may be followed: status 301, 302, 307 or 308 to
-    /// <c>https://&lt;alternate&gt;/.well-known/sdpp/&lt;hash-stem&gt;.txt</c>, where the alternate is <c>www.&lt;domain&gt;</c>, or
+    /// <c>https://&lt;alternate&gt;/.well-known/sdpp/&lt;hash-stem&gt;.json</c>, where the alternate is <c>www.&lt;domain&gt;</c>, or
     /// <c>&lt;domain&gt;</c> without its leading <c>www.</c> label when at least two labels remain; default port only, no
     /// userinfo, query or fragment. A relative <paramref name="location"/> is resolved against the request URL first.
     /// </summary>

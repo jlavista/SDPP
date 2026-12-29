@@ -39,7 +39,7 @@ def test_unavailable_primary_never_silently_delegates_dnssec(state, changed, rea
 OWNER = "key1._sdpp.example.org."
 LINE = TXT["key1._sdpp.example.org"]
 PH = sdpp.key_fingerprint(KEY87)
-PATH = "/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt"
+PATH = "/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.json"
 BODY = sdpp.https_key_file(KEY87, "example.org", "key1").encode()
 CLIENT = httpx.Client  # the real class: the tests patch httpx.Client
 
@@ -177,12 +177,25 @@ def fetch(routes, domain="example.org", addresses=None):
         return doh.fetch_https_key(domain, "key1", PH), seen
 
 
+def test_witness_tombstone_requires_three_agreeing_answers_without_changing_verifier_revocation():
+    revoked = sdpp.revocation_txt_record()
+    active = sdpp.dns_txt_record(KEY87)
+    name = "key1._sdpp.example.org"
+    def query(_, provider):
+        return sdpp.Answer((revoked if provider != "google" else active,), "insecure")
+
+    assert doh.agreement(name, query=query).txt == (revoked,)
+    assert doh.agreement(name, query=query, unanimous_revocation=True).problem
+    answer = doh.agreement(name, query=lambda *_: sdpp.Answer((revoked,), "insecure"), unanimous_revocation=True)
+    assert not answer.problem and len(answer.resolvers) == 3 and answer.txt == (revoked,)
+
+
 def test_publisher_line_is_fetched_from_a_pinned_public_address():
-    text = {"Content-Type": "text/plain; charset=utf-8"}
+    text = {"Content-Type": "application/json; charset=utf-8"}
     assert fetch({"example.org": (200, text, BODY)}) == (BODY, ["example.org"])
-    body = b"x" * 512
+    body = b"x" * 4096
     assert fetch({"example.org": (200, text, body)})[0] == body
-    for status, headers, body in [(200, {"Content-Type": "text/html"}, BODY), (200, text, b"x" * 513),
+    for status, headers, body in [(200, {"Content-Type": "text/plain"}, BODY), (200, text, b"x" * 4097),
                                   (404, text, BODY), (200, {**text, "Content-Encoding": "gzip"}, BODY),
                                   (303, {"Location": "https://www.example.org" + PATH}, b"")]:
         with pytest.raises(sdpp.DiscoveryError):
@@ -195,7 +208,7 @@ def test_publisher_line_is_fetched_from_a_pinned_public_address():
 
 def test_publisher_follows_at_most_one_allowed_redirect():
     moved = (301, {"Location": "https://www.example.org" + PATH}, b"")
-    text = (200, {"Content-Type": "text/plain"}, BODY)
+    text = (200, {"Content-Type": "application/json"}, BODY)
     assert fetch({"example.org": moved, "www.example.org": text}) == (BODY, ["example.org", "www.example.org"])
     back = (302, {"Location": "https://example.org" + PATH}, b"")
     with pytest.raises(sdpp.DiscoveryError, match="more than once"):
@@ -230,7 +243,7 @@ def test_alternate_host_rejects_two_label_www_domain():
     def handle(request):
         if request.headers["host"] == "www.com":
             return httpx.Response(301, headers={"Location": "https://www.www.com" + PATH})
-        return httpx.Response(200, headers={"Content-Type": "text/plain"}, stream=httpx.ByteStream(BODY))
+        return httpx.Response(200, headers={"Content-Type": "application/json"}, stream=httpx.ByteStream(BODY))
 
     with (patch.object(doh.socket, "getaddrinfo", side_effect=resolve),
           patch.object(doh.httpx, "Client", side_effect=lambda **_: CLIENT(transport=httpx.MockTransport(handle)))):

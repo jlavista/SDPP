@@ -17,7 +17,7 @@ Publish post-quantum SDPP domain keys at /.well-known/sdpp/ and sign uploaded Wo
 SDPP Provenance helps you publish and sign files with the Simple Domain Provenance Protocol (SDPP):
 
 * **Built-in 4-step Setup Wizard** inside Settings -> SDPP Provenance.
-* **Automatic `.txt` and `.pub` key file hosting** with `Content-Type: text/plain; charset=utf-8` and `Access-Control-Allow-Origin: *` headers.
+* **Automatic publisher JSON hosting** with `Content-Type: application/json` and `Access-Control-Allow-Origin: *` headers.
 * **Zero-install browser signing** using FIPS 204 ML-DSA-87 / ML-DSA-65 — works on every WordPress host, and your private key never leaves your browser. The key file names the domain and selector it signs as; it signs only as this site's active key.
 * **Optional background CLI auto-signing** for administrator uploads explicitly approved by your `sdpp_approved_for_signing` filter (default false), via the standalone `sdpp` binary when `SDPP_KEY_PATH` and `SDPP_KEY_PASSPHRASE` are set in `wp-config.php`. It fails closed: the key file and the CLI's result must both name this site's domain and active selector, with its published key record, or the file and its metadata stay unchanged.
 * **DNSSEC evidence** is on by default. Cloudflare sees the selector and domain. Certum receives a hash and nonce, via rfc3161.ai.moda in the browser. Without a usable chain the CLI can request a signature-only timestamp from DigiCert or Sectigo. Turn off evidence in the browser or timestamps for automatic signing to skip these requests.
@@ -32,9 +32,9 @@ SDPP Provenance helps you publish and sign files with the Simple Domain Provenan
 
 == Frequently Asked Questions ==
 
-= What goes in each file? =
+= What goes in the publisher file? =
 
-The DNS value has v, a and ph. Both website records add d and s between v and a. Paste complete labeled files, never a DNS line or bare Base64. The .txt ends with ph (and optional na); the optional .pub ends with p. Both use the first 20 lowercase Base32 symbols of the decoded SHA-512 digest, grouped by fours with hyphens, as the filename stem. Never reuse a selector or path. To revoke, revoke in DNS first and save the same labeled .txt with empty ph= and no na. The original path stays reserved, and WordPress removes the .pub.
+Paste the publisher JSON line, not DNS or bare Base64. The file has v, d, s, a, p (public key), ph (full SHA-512 digest) and optional na (retirement time in Unix seconds). DNS omits d, s and p. WordPress serves the exact line with one final LF at /.well-known/sdpp/<hash-stem>.json. A legacy selector missing its public key stays reserved until you supply the original key or matching JSON. Never reuse a selector or path. To revoke, update DNS first, then save JSON with empty ph and no p or na. WordPress retains the original URL.
 
 = Does Check domain setup contact archives? =
 
@@ -49,6 +49,9 @@ Check that three independent resolvers agree and that the website serves the cor
 A key file starts with two lines, `SDPP-Domain: <domain>` and `SDPP-Selector: <selector>`, naming what it signs as. The plugin signs only with a key file that names this site's domain and active selector, whose published key record is active (not revoked or retired) and matches the key. The admin page shows the name a chosen key file signs as. Anything else leaves the file and its metadata unchanged.
 
 == Changelog ==
+
+= 0.4.0-preview.10 =
+* Publish one JSON record containing the public key and fingerprint. Keep old selector allocations on upgrade.
 
 = 0.4.0-preview.9 =
 * Report retired keys during setup and check the newest archive captures first.

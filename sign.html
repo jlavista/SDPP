@@ -30,7 +30,7 @@
     <section class="verify-layout" aria-labelledby="keys-title">
       <div class="verify-card">
         <h2 id="keys-title">1. Domain, selector &amp; key</h2>
-        <p class="description">Name your domain and a selector and generate a fresh key pair, or load an existing private key (<code>.pem</code>), which already names both. To prepare DNS and website records without signing, enter the domain and selector and paste the matching <code>.pub</code> record.</p>
+        <p class="description">Name your domain and a selector and generate a fresh key pair, or load an existing private key (<code>.pem</code>), which already names both. To prepare DNS and website records without signing, enter the domain and selector and paste the matching JSON record.</p>
         <fieldset><legend class="sr">Identity and key inputs</legend>
           <div class="file-pair">
             <div><label for="domain">Signing domain</label><input id="domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
@@ -54,8 +54,8 @@
             <label for="import-passphrase">Key passphrase</label>
             <input id="import-passphrase" type="password" autocomplete="off">
           </div>
-          <label for="public-key" class="field-gap">Public key <span>(full <code>.pub</code> record)</span></label>
-          <textarea id="public-key" rows="3" placeholder="v=SDPP1; d=example.org; s=press1; a=mldsa87; p=…" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
+          <label for="public-key" class="field-gap">Public key <span>(full JSON record)</span></label>
+          <textarea id="public-key" rows="3" placeholder='{"v":"SDPP1","d":"example.org","s":"press1","a":"mldsa87","p":"…","ph":"…"}' autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
           <p class="hint">The labels must match your entries. A public file alone cannot prove domain authorization or key ownership.</p>
         </fieldset>
         <div id="key-status" class="result" aria-live="polite"></div>
@@ -123,17 +123,14 @@
             </div>
             <p>The TXT value is the key's algorithm and its SHA-512 fingerprint (<code>ph</code>); the public key itself travels in every signature.</p>
 
-            <p class="domain-meta field-gap">With unsigned DNS, serve this <strong>labeled record</strong> at:<br><code id="https-path-url"></code></p>
-            <p class="hint">Both public filenames use the first 100 bits of the fingerprint, not the selector. Check the destination first. Never overwrite a file for a different selector or full fingerprint.</p>
+            <p class="domain-meta field-gap">With unsigned DNS, serve this <strong>JSON record</strong> at:<br><code id="https-path-url"></code></p>
+            <p class="hint">The filename uses the first 100 bits of the fingerprint, not the selector. Check the destination first. Never overwrite a file for a different selector or full fingerprint.</p>
             <div class="code-box">
               <div class="code-head"><strong>HTTPS key file contents</strong><button id="copy-https-key" type="button" class="copy-btn">Copy</button></div>
               <pre id="https-key-body"></pre>
             </div>
             <p class="downloads"><a id="download-https-key" download>Download key file</a></p>
-            <p><a href="./basics.html#dnssec-and-dns">DNSSEC is recommended</a> and needs no website copy or witness. For unsigned DNS, serve this line without redirects and <a href="./publishers.html#witnesses">confirm a witness capture</a> before using the key. Readers check three resolvers and, by default, archives rather than your website.</p>
-
-            <p class="domain-meta field-gap">Optional: the labeled public key for audits, at:<br><code id="pub-path-url"></code></p>
-            <p class="downloads"><a id="download-pub-key" download>Download public key</a></p>
+            <p><a href="./basics.html#dnssec-and-dns">DNSSEC is recommended</a> and needs no website copy or witness. For unsigned DNS, serve this JSON unchanged with exactly one final LF, HTTP 200, <code>application/json</code> and no redirects. <a href="./publishers.html#witnesses">Confirm a witness capture</a> before using the key. Readers check three resolvers and, by default, archives rather than your website.</p>
 
             <label for="server-kind" class="field-gap">Web server / CDN snippet</label>
             <select id="server-kind">
@@ -149,7 +146,7 @@
               <pre id="server-snippet"></pre>
             </div>
 
-            <p class="domain-line field-gap">To revoke this key, immediately publish <code id="dns-revocation-value"></code> in DNS. Replace the .txt file at its original URL with <code id="https-revocation-value"></code> and request fresh captures.</p>
+            <p class="domain-line field-gap">To revoke this key, immediately publish <code id="dns-revocation-value"></code> in DNS. Replace the JSON file at its original URL with <code id="https-revocation-value"></code> plus one LF. Update or retire any legacy files and request fresh captures.</p>
 
             <div class="tool-strip">
               <a id="check-setup-link" href="./check-domain.html">Check live domain setup</a>

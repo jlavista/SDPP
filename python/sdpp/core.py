@@ -34,8 +34,7 @@ MAX_RECORDS = 16
 MAX_SDPP = 1048576
 MAX_SOURCE = 2048
 MAX_LOOKUPS = 16
-MAX_HTTPS_KEY = 512
-MAX_PUBLIC_KEY = 4096
+MAX_HTTPS_KEY = 4096
 MAX_TIME = 253402300799
 
 VERIFIED_DNSSEC = "Verified (DNSSEC)"
@@ -84,8 +83,10 @@ EVIDENCE = re.compile(r"[!-:<-~]+")
 EVIDENCE_FIELD = re.compile(r"([a-z][a-z0-9-]{0,15})=([!-:<-~]+)")
 SIGNED_NAMES = frozenset({"v", "a", "d", "s", "p", "t", "u", "bh", "b"})
 KEY_RECORD = re.compile(rf"v=SDPP1; a=({ALG_NAME}); ph=(?:([A-Za-z0-9+/]{{86}}==)(?:; na=(0|[1-9][0-9]{{0,11}}))?)?")
-KEY_FILE = re.compile(rf"v=SDPP1; d=([a-z0-9.-]+); s=([a-z0-9-]+); a=({ALG_NAME}); "
-                      r"(?:(ph=[ -~]*)|p=([A-Za-z0-9+/=]+))")
+KEY_FILE = re.compile(
+    r'\{"v":"SDPP1","d":"([a-z0-9.-]+)","s":"([a-z0-9-]+)",'
+    rf'"a":"({ALG_NAME})",'
+    r'(?:"p":"([A-Za-z0-9+/=]+)","ph":"([A-Za-z0-9+/]{86}==)"(?:,"na":(0|[1-9][0-9]{0,11}))?|"ph":"")\}\n')
 CANDIDATE = re.compile(r"v=SDPP1(?:;|\Z)")
 PRINTABLE_LINE = re.compile(rb"[ -~]+")
 
@@ -413,20 +414,24 @@ def split_sidecar(sidecar: bytes) -> list[bytes]:
     return lines
 
 
-def key_record_line(algorithm: str, public: bytes | None, not_after: int | None = None) -> str:
-    """`v=SDPP1; a=<algorithm>; ph=<Base64 SHA-512(public)>[; na=<not_after>]`, or the revocation line when `public`
-    is None (a revocation has no `na`)."""
-    algorithm_info(algorithm)
+def _publication_digest(algorithm: str, public: bytes | None, not_after: int | None) -> str:
+    info = algorithm_info(algorithm)
     if public is None:
         if not_after is not None:
             raise ValueError("A revocation (empty ph=) has no na retirement cutoff")
-        return f"v=SDPP1; a={algorithm}; ph="
-    line = f"v=SDPP1; a={algorithm}; ph={b64(fingerprint(public))}"
-    if not_after is None:
-        return line
-    if isinstance(not_after, bool) or not isinstance(not_after, int) or not 0 <= not_after <= MAX_TIME:
+        return ""
+    if len(public) != info.public_size:
+        raise FormatError("Wrong public key length")
+    if not_after is not None and (type(not_after) is not int or not 0 <= not_after <= MAX_TIME):
         raise ValueError(f"na is a Unix time from 0 to {MAX_TIME}")
-    return f"{line}; na={not_after}"
+    return b64(fingerprint(public))
+
+
+def key_record_line(algorithm: str, public: bytes | None, not_after: int | None = None) -> str:
+    """`v=SDPP1; a=<algorithm>; ph=<Base64 SHA-512(public)>[; na=<not_after>]`, or the revocation line when `public`
+    is None (a revocation has no `na`)."""
+    line = f"v=SDPP1; a={algorithm}; ph={_publication_digest(algorithm, public, not_after)}"
+    return line if not_after is None else f"{line}; na={not_after}"
 
 
 def key_record(txt: Iterable[str]) -> tuple[str, bytes | None, str, int | None]:
@@ -447,11 +452,16 @@ def key_record(txt: Iterable[str]) -> tuple[str, bytes | None, str, int | None]:
         raise DiscoveryError("Malformed SDPP key record fingerprint") from exc
 
 
-def identified_line(domain: str, selector: str, line: str) -> str:
-    """Add publisher identity to a canonical SDPP1 key line, never to the DNS wire record."""
+def key_json(domain: str, selector: str, algorithm: str, public: bytes | None, not_after: int | None = None) -> str:
+    """Serialize only validated ASCII fields; neither escaping nor whitespace is permitted."""
     domain = input_domain(domain)
     owner(domain, selector)
-    return f"v=SDPP1; d={domain}; s={selector}; {line.removeprefix('v=SDPP1; ')}"
+    ph = _publication_digest(algorithm, public, not_after)
+    prefix = f'{{"v":"SDPP1","d":"{domain}","s":"{selector}","a":"{algorithm}",'
+    if public is None:
+        return prefix + '"ph":""}\n'
+    cutoff = "" if not_after is None else f',"na":{not_after}'
+    return prefix + f'"p":"{b64(public)}","ph":"{ph}"{cutoff}}}\n'
 
 
 def publication_ph(line: str, ph: str | None = None) -> str:
@@ -480,7 +490,7 @@ class PublishedKey:
 
     @property
     def extension(self) -> str:
-        return ".txt" if self.public_key is None else ".pub"
+        return ".json"
 
     @property
     def filename(self) -> str | None:
@@ -495,6 +505,8 @@ class PublishedKey:
     def check_identity(self, domain: str, selector: str, algorithm: str | None) -> None:
         domain = input_domain(domain)
         owner(domain, selector)
+        if self.algorithm not in ALGORITHM_INFO:
+            raise FormatError("Unsupported public key algorithm")
         if self.domain != domain:
             raise FormatError("Public key file domain mismatch")
         if self.selector != selector:
@@ -515,8 +527,6 @@ class PublishedKey:
             raise FormatError("Public key filename mismatch")
         if dns_txt is not None:
             alg, digest, _, cutoff = key_record((dns_txt,))
-            if self.public_key is not None:
-                raise FormatError("Expected a labeled HTTPS .txt record")
             if self.algorithm != alg:
                 raise FormatError("Public key file algorithm mismatch with DNS")
             if self.ph != (None if digest is None else b64(digest)):
@@ -526,27 +536,26 @@ class PublishedKey:
 
 
 def inspect_key_file(body: bytes | str) -> PublishedKey:
-    """Read a renamed .txt or .pub offline. Only an optional final LF is allowed."""
-    if not isinstance(body, (str, bytes)) or len(body) > MAX_PUBLIC_KEY:
+    """Parse one exact JSON record, including LF. Unknown algorithms can only establish a conflict."""
+    if not isinstance(body, (str, bytes)) or len(body) > MAX_HTTPS_KEY:
         raise FormatError("Malformed or oversized SDPP public key file")
     try:
         text = body.decode("ascii") if isinstance(body, bytes) else body
-        match = KEY_FILE.fullmatch(text.removesuffix("\n"))
+        match = KEY_FILE.fullmatch(text)
         if match is None:
-            raise FormatError("Expected a single labeled SDPP1 key line")
-        domain, selector, algorithm, hashed, raw = match.groups()
+            raise FormatError("Expected canonical SDPP1 JSON with exactly one final LF")
+        domain, selector, algorithm, raw, ph, cutoff = match.groups()
         owner(domain, selector)
-        if raw is not None:
-            info = ALGORITHM_INFO.get(algorithm)
-            if info is None:
-                raise FormatError("Unsupported public key algorithm")
-            public = decode64(raw, info.public_size)
-            return PublishedKey(domain, selector, algorithm, b64(fingerprint(public)), public_key=public)
-        if len(body) > MAX_HTTPS_KEY:
-            raise FormatError("HTTPS key record exceeds 512 octets")
-        _, digest, _, cutoff = key_record((f"v=SDPP1; a={algorithm}; {hashed}",))
-        return PublishedKey(domain, selector, algorithm, None if digest is None else b64(digest), cutoff)
-    except (ValueError, DiscoveryError) as exc:
+        if raw is None:
+            return PublishedKey(domain, selector, algorithm, None)
+        info = ALGORITHM_INFO.get(algorithm)
+        public = decode64(raw, info.public_size if info else None)
+        if ph != b64(fingerprint(public)):
+            raise FormatError("Public key hash mismatch")
+        if cutoff is not None and int(cutoff) > MAX_TIME:
+            raise FormatError("Invalid retirement cutoff")
+        return PublishedKey(domain, selector, algorithm, ph, None if cutoff is None else int(cutoff), public)
+    except ValueError as exc:
         raise FormatError(f"Malformed SDPP public key file: {exc}") from exc
 
 
@@ -560,12 +569,8 @@ def validate_key_file(body: bytes | str, domain: str, selector: str, algorithm: 
 
 def confirm_https_key(body: bytes | str, domain: str, selector: str, algorithm: str, ph: str,
                       dns_txt: str) -> PublishedKey:
-    """Only direct publisher confirmation against DNS permits a final CRLF, counted in the wire limit."""
-    if not isinstance(body, (str, bytes)) or len(body) > MAX_HTTPS_KEY:
-        raise FormatError("Malformed or oversized publisher HTTPS key response")
-    if body.endswith(b"\r\n" if isinstance(body, bytes) else "\r\n"):
-        body = body[:-2] + body[-1:]  # Keep the LF so another terminator cannot be consumed.
-    return validate_key_file(body, domain, selector, algorithm, ph, key_file_stem(ph) + ".txt", dns_txt=dns_txt)
+    """Confirm the exact JSON against the full original fingerprint and DNS."""
+    return validate_key_file(body, domain, selector, algorithm, ph, key_file_stem(ph) + ".json", dns_txt=dns_txt)
 
 
 @dataclass(frozen=True)

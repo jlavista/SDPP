@@ -1,16 +1,16 @@
 package sdpp
 
 import (
-	"bytes"
 	"crypto/sha512"
 	"encoding/base32"
 	"regexp"
+	"strconv"
 	"strings"
 )
 
 const (
-	MaxHTTPSKeyFile  = 512
-	MaxPublicKeyFile = 4096
+	MaxHTTPSKeyFile  = 4096
+	MaxPublicKeyFile = MaxHTTPSKeyFile
 	keyDirectory     = "/.well-known/sdpp/"
 )
 
@@ -27,7 +27,7 @@ func KeyFileStem(ph string) (string, error) {
 	return strings.Join([]string{p[:4], p[4:8], p[8:12], p[12:16], p[16:]}, "-"), nil
 }
 
-func keyPath(domain, selector, ph, ext string) (string, error) {
+func keyPath(domain, selector, ph string) (string, error) {
 	if _, err := owner(domain, selector); err != nil {
 		return "", err
 	}
@@ -35,69 +35,67 @@ func keyPath(domain, selector, ph, ext string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return keyDirectory + stem + ext, nil
+	return keyDirectory + stem + ".json", nil
 }
 
-func wellKnown(domain, selector, ph, ext string) (string, error) {
-	path, err := keyPath(domain, selector, ph, ext)
+// HTTPSKeyURL returns the JSON URL for a full current or historical fingerprint.
+func HTTPSKeyURL(domain, selector, ph string) (string, error) {
+	path, err := keyPath(domain, selector, ph)
 	if err != nil {
 		return "", err
 	}
 	return "https://" + domain + path, nil
 }
 
-// HTTPSKeyURL returns the .txt URL for a full current or historical fingerprint.
-func HTTPSKeyURL(domain, selector, ph string) (string, error) {
-	return wellKnown(domain, selector, ph, ".txt")
-}
-
-// PublicKeyURL returns the optional .pub URL for the same fingerprint.
-func PublicKeyURL(domain, selector, ph string) (string, error) {
-	return wellKnown(domain, selector, ph, ".pub")
-}
-
-func labeledLine(domain, selector, line string) string {
-	return "v=SDPP1; d=" + domain + "; s=" + selector + "; " + strings.TrimPrefix(line, "v=SDPP1; ")
-}
-
-// HTTPSKeyFile emits the self-identifying hash record, including the optional DNS retirement cutoff.
+// HTTPSKeyFile emits the canonical publisher JSON (including LF) for an active key.
 func HTTPSKeyFile(publicKey []byte, domain, selector string, notAfter ...int64) (string, error) {
-	if _, err := owner(domain, selector); err != nil {
-		return "", err
-	}
 	line, err := DNSTXTRecord(publicKey, notAfter...)
 	if err != nil {
 		return "", err
 	}
-	return labeledLine(domain, selector, line) + "\n", nil
+	return HTTPSRecordFile(domain, selector, b64(sha512Of(publicKey)), line, publicKey)
 }
 
-// HTTPSRecordFile labels a canonical DNS line for publication at the URL of ph.
-// For a tombstone (empty ph= in DNS), ph must be the saved original digest.
-func HTTPSRecordFile(domain, selector, ph, line string) (string, error) {
+func publicationRecord(ph, line string) (*keyRecord, error) {
+	k, ok, err := parseKeyRecord(line)
+	if !ok || err != nil || lookupAlgorithm(k.algorithm) == nil {
+		return nil, formatErr("Malformed DNS key record")
+	}
+	if k.ph != nil && b64(k.ph) != ph {
+		return nil, keyMismatch(ErrKeyHashMismatch)
+	}
+	return k, nil
+}
+
+// HTTPSRecordFile emits the canonical JSON (including LF) for a DNS line at the URL of ph.
+// Supply one matching public key for an active record. For a tombstone, omit the key
+// and supply the saved original digest as ph.
+func HTTPSRecordFile(domain, selector, ph, line string, publicKey ...[]byte) (string, error) {
 	if _, err := HTTPSKeyURL(domain, selector, ph); err != nil {
 		return "", err
 	}
-	k, ok, err := parseKeyRecord(line)
-	if !ok || err != nil || lookupAlgorithm(k.algorithm) == nil {
-		return "", formatErr("Malformed DNS key record")
-	}
-	if k.ph != nil && b64(k.ph) != ph {
-		return "", keyMismatch(ErrKeyHashMismatch)
-	}
-	return labeledLine(domain, selector, line) + "\n", nil
-}
-
-// PublicKeyFile emits the optional labeled raw ML-DSA key file, never used for authorization.
-func PublicKeyFile(publicKey []byte, domain, selector string) (string, error) {
-	if _, err := owner(domain, selector); err != nil {
-		return "", err
-	}
-	alg, err := KeyAlgorithm(publicKey)
+	k, err := publicationRecord(ph, line)
 	if err != nil {
 		return "", err
 	}
-	return labeledLine(domain, selector, "a="+alg+"; p="+b64(publicKey)) + "\n", nil
+	prefix := `{"v":"SDPP1","d":"` + domain + `","s":"` + selector + `","a":"` + k.algorithm + `"`
+	if k.ph == nil {
+		if len(publicKey) != 0 {
+			return "", formatErr("A revocation must omit the public key")
+		}
+		return prefix + `,"ph":""}` + "\n", nil
+	}
+	if len(publicKey) != 1 || len(publicKey[0]) != lookupAlgorithm(k.algorithm).params.PublicKeySize() {
+		return "", formatErr("Expected one public key of the specified algorithm")
+	}
+	if b64(sha512Of(publicKey[0])) != ph {
+		return "", keyMismatch(ErrKeyHashMismatch)
+	}
+	body := prefix + `,"p":"` + b64(publicKey[0]) + `","ph":"` + ph + `"`
+	if k.notAfter != nil {
+		body += `,"na":` + strconv.FormatInt(*k.notAfter, 10)
+	}
+	return body + "}\n", nil
 }
 
 // KeyFileInfo describes a syntactically consistent public file, not proof of authorization or ownership.
@@ -115,9 +113,12 @@ type KeyFileInfo struct {
 	URL       string `json:"url"`
 }
 
-var fileLabels = regexp.MustCompile(`^v=SDPP1; d=([a-z0-9.-]+); s=([a-z0-9-]+); a=([a-z][a-z0-9-]{0,31}); (.+)$`)
+// Match the wire grammar, not equivalent JSON: no escapes, reordered or extra
+// members, or whitespace other than the one mandatory terminal LF.
+var fileLabels = regexp.MustCompile(`^\{"v":"SDPP1","d":"([a-z0-9.-]+)","s":"([a-z0-9-]+)","a":"([a-z][a-z0-9-]{0,31})"` +
+	`(?:,"p":"([A-Za-z0-9+/]+={0,2})")?,"ph":"([A-Za-z0-9+/]{86}==)?"(?:,"na":(0|[1-9][0-9]{0,11}))?\}\n$`)
 
-// InspectKeyFile reads a renamed .txt or .pub entirely offline. A revocation
+// InspectKeyFile reads a possibly renamed JSON file entirely offline. A revocation
 // tombstone retains its labels but cannot supply its own original URL.
 func InspectKeyFile(body []byte) (*KeyFileInfo, error) {
 	return parsePublicFile(body, false)
@@ -128,52 +129,62 @@ func parsePublicFile(body []byte, archive bool) (*KeyFileInfo, error) {
 	if len(body) > MaxPublicKeyFile {
 		return nil, malformed
 	}
-	line := strings.TrimSuffix(string(body), "\n")
-	m := fileLabels.FindStringSubmatch(line)
+	m := fileLabels.FindStringSubmatch(string(body))
 	if m == nil {
 		return nil, malformed
 	}
-	f := &KeyFileInfo{Domain: m[1], Selector: m[2], Algorithm: m[3]}
-	// A syntactically valid archived hash record can contradict the requested
-	// record even when this verifier does not implement its algorithm.
-	if _, err := owner(f.Domain, f.Selector); err != nil || (!archive && lookupAlgorithm(f.Algorithm) == nil) {
+	f := &KeyFileInfo{Domain: m[1], Selector: m[2], Algorithm: m[3], PH: m[5]}
+	alg := lookupAlgorithm(f.Algorithm)
+	if _, err := owner(f.Domain, f.Selector); err != nil || (!archive && alg == nil) {
 		return nil, malformed
 	}
-	ext := ".txt"
-	if p, ok := strings.CutPrefix(m[4], "p="); ok {
-		if archive {
+	if f.PH == "" {
+		if m[4] != "" || m[6] != "" {
 			return nil, malformed
 		}
-		key, err := decode64(p, lookupAlgorithm(f.Algorithm).params.PublicKeySize())
-		if err != nil {
+		f.Revoked = true
+		return f, nil
+	}
+	// Unknown algorithms can only supply conflicting archive evidence. The
+	// file limit bounds their key length; still require the complete digest.
+	size := -1
+	if alg != nil {
+		size = alg.params.PublicKeySize()
+	}
+	key, err := decode64(m[4], size)
+	if err != nil || len(key) == 0 {
+		return nil, malformed
+	}
+	if b64(sha512Of(key)) != f.PH {
+		return nil, newErr(ErrKeyHashMismatch.Error(), ErrKeyHashMismatch, ErrFormat)
+	}
+	f.PublicKey = key
+	if m[6] != "" {
+		na, _ := strconv.ParseInt(m[6], 10, 64)
+		if na > maxTimestamp {
 			return nil, malformed
 		}
-		f.PublicKey, ext = key, ".pub"
-		f.PH, _ = KeyFingerprint(key)
-	} else {
-		if len(body) > MaxHTTPSKeyFile {
-			return nil, malformed
-		}
-		k, ok, err := parseKeyRecord("v=SDPP1; a=" + m[3] + "; " + m[4])
-		if !ok || err != nil {
-			return nil, malformed
-		}
-		if k.ph == nil {
-			f.Revoked = true
-			return f, nil
-		}
-		f.PH, f.NotAfter = b64(k.ph), k.notAfter
+		f.NotAfter = &na
 	}
 	stem, _ := KeyFileStem(f.PH)
-	f.Filename = stem + ext
+	f.Filename = stem + ".json"
 	f.URL = "https://" + f.Domain + keyDirectory + f.Filename
 	return f, nil
 }
 
+func (f *KeyFileInfo) dnsLine() string {
+	line := "v=SDPP1; a=" + f.Algorithm + "; ph=" + f.PH
+	if f.NotAfter != nil {
+		line += "; na=" + strconv.FormatInt(*f.NotAfter, 10)
+	}
+	return line
+}
+
 // PublicFileOwner reads the declared labels even on a revocation tombstone, for
-// preventing local selector reuse. It does not verify ownership.
+// preventing local selector reuse, including conflicts with unknown algorithms.
+// It does not verify ownership.
 func PublicFileOwner(body []byte) (domain, selector string, err error) {
-	f, err := InspectKeyFile(body)
+	f, err := parsePublicFile(body, true)
 	if err != nil {
 		return "", "", err
 	}
@@ -181,10 +192,8 @@ func PublicFileOwner(body []byte) (domain, selector string, err error) {
 }
 
 // CheckKeyPublications rejects conflicting active files before a batch is published.
-// Different domains may share a stem; on one domain both extensions share the same slot.
+// Different domains may share a stem; a single URL must have one exact record.
 func CheckKeyPublications(bodies ...[]byte) error {
-	type identity struct{ selector, algorithm, ph string }
-	slots := make(map[string]identity)
 	owners := make(map[string]string)
 	records := make(map[string]string)
 	for _, body := range bodies {
@@ -196,20 +205,13 @@ func CheckKeyPublications(bodies ...[]byte) error {
 			return formatErr("A tombstone requires the original publication fingerprint")
 		}
 		name, _ := owner(f.Domain, f.Selector)
-		stem, _, _ := strings.Cut(f.Filename, ".")
-		slot := f.Domain + "/" + stem
-		id := identity{f.Selector, f.Algorithm, f.PH}
-		if old, ok := slots[slot]; ok && old != id {
-			return formatErr("Conflicting records at " + f.URL)
-		}
 		if old, ok := owners[name]; ok && old != f.PH {
 			return formatErr("Selector reuse at " + name)
 		}
-		line := strings.TrimSuffix(string(body), "\n")
-		if old, ok := records[f.URL]; ok && old != line {
+		if old, ok := records[f.URL]; ok && old != string(body) {
 			return formatErr("Conflicting records at " + f.URL)
 		}
-		slots[slot], owners[name], records[f.URL] = id, f.PH, line
+		owners[name], records[f.URL] = f.PH, string(body)
 	}
 	return nil
 }
@@ -231,7 +233,7 @@ func validateKeyFile(body []byte, domain, selector, algorithm, ph, filename stri
 		return nil, err
 	}
 	if historical {
-		filename = stem + ".txt"
+		filename = stem + ".json"
 	}
 	f, err := InspectKeyFile(body)
 	if err != nil {
@@ -257,7 +259,7 @@ func validateKeyFile(body []byte, domain, selector, algorithm, ph, filename stri
 	return f, nil
 }
 
-// ValidateLookupKey checks an explicit .txt diagnostic response at the URL
+// ValidateLookupKey checks an explicit JSON diagnostic response at the URL
 // derived from ph. A matching tombstone identifies an unverified marker at
 // that location, not proof of the prior digest or authorization.
 func ValidateLookupKey(body []byte, domain, selector, algorithm, ph string) (*KeyFileInfo, error) {
@@ -265,7 +267,7 @@ func ValidateLookupKey(body []byte, domain, selector, algorithm, ph string) (*Ke
 }
 
 // ValidateHTTPSConfirmation checks the direct publisher response against the
-// agreed active DNS line. Only this transport permits CRLF in place of LF.
+// agreed active DNS line, including any retirement cutoff.
 func ValidateHTTPSConfirmation(body []byte, domain, selector, dnsLine string) error {
 	k, ok, err := parseKeyRecord(dnsLine)
 	if err != nil || !ok || k.ph == nil {
@@ -276,20 +278,17 @@ func ValidateHTTPSConfirmation(body []byte, domain, selector, dnsLine string) er
 	}
 	ph := b64(k.ph)
 	stem, _ := KeyFileStem(ph)
-	data := body
-	if bytes.HasSuffix(body, []byte("\r\n")) {
-		data = append(bytes.Clone(body[:len(body)-2]), '\n')
-	}
-	if _, err := ValidateKeyFile(data, domain, selector, k.algorithm, ph, stem+".txt"); err != nil {
+	f, err := ValidateKeyFile(body, domain, selector, k.algorithm, ph, stem+".json")
+	if err != nil {
 		return err
 	}
-	if !httpsLineMatches(body, labeledLine(domain, selector, dnsLine)) {
+	if f.dnsLine() != dnsLine {
 		return discoveryErr("Publisher HTTPS retirement cutoff differs from DNS")
 	}
 	return nil
 }
 
-// LookupHTTPSKey explicitly contacts the publisher for a current or historical hash record.
+// LookupHTTPSKey explicitly contacts the publisher for a current or historical JSON record.
 // It does not consult SDPP DNS, establish trust, or participate in Verify.
 func LookupHTTPSKey(domain, selector, algorithm, ph string) (*KeyFileInfo, error) {
 	if algorithm != "" && lookupAlgorithm(algorithm) == nil {

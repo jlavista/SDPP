@@ -24,8 +24,7 @@
 
   const domainEl = field('domain', 'sdpp_domain');
   const selectorEl = field('activeSelector', 'sdpp_selector');
-  const txtEl = field('keyTxt', 'sdpp_txt');
-  const pubEl = field('keyPub', 'sdpp_pub');
+  const jsonEl = field('keyJson', 'sdpp_json');
   const passEl = document.getElementById('sdpp_pass');
   const msgEl = document.getElementById('sdpp-ojs-msg');
   const dnsBox = document.getElementById('sdpp-ojs-dns');
@@ -57,14 +56,14 @@
       const mod = await loadMod();
       const domain = domainEl.value.trim().toLowerCase().replace(/\.$/, '');
       const selector = selectorEl.value.trim();
-      dnsVal.textContent = mod.readRecord(txtEl.value, domain, selector).dns;
+      dnsVal.textContent = mod.readRecord(mod.formBody(jsonEl.value), domain, selector).dns;
       dnsHost.textContent = mod.owner(domain, selector);
       dnsBox.style.display = 'block';
     } catch {
       // The form can be incomplete while a new record is being pasted.
     }
   }
-  for (const input of [domainEl, selectorEl, txtEl]) input?.addEventListener('input', refreshDns);
+  for (const input of [domainEl, selectorEl, jsonEl]) input?.addEventListener('input', refreshDns);
   void refreshDns();
 
   const genBtn = document.getElementById('sdpp-ojs-gen-btn');
@@ -90,14 +89,13 @@
         }
         const bundle = await mod.createKeyBundle(domain, selector, passphrase, 'mldsa87');
         if (domainEl) domainEl.value = bundle.domain;
-        if (txtEl) txtEl.value = bundle.httpsTxt;
-        if (pubEl) pubEl.value = bundle.pub;
+        if (jsonEl) jsonEl.value = bundle.json;
         if (passEl) passEl.value = '';
         downloadFile(bundle.selector + '.pem', bundle.pem);
         if (dnsHost) dnsHost.textContent = bundle.shortHost + ' (full: ' + bundle.ownerName + ')';
         if (dnsVal) dnsVal.textContent = bundle.txt;
         if (dnsBox) dnsBox.style.display = 'block';
-        setMsg('Key pair generated for "' + bundle.selector + '"! Private key downloaded locally — click Save to publish ' + bundle.httpsTxtUrl, true);
+        setMsg('Key pair generated for "' + bundle.selector + '"! Private key downloaded locally — click Save to publish ' + bundle.httpsUrl, true);
       } catch (err) {
         setMsg(err && err.message ? err.message : String(err), false);
       } finally {
@@ -115,7 +113,7 @@
         const mod = await loadMod();
         const domain = ((domainEl && domainEl.value) || '').trim();
         const selector = ((selectorEl && selectorEl.value) || '').trim();
-        const expectedTxt = txtEl?.value ? mod.readRecord(txtEl.value, domain, selector).dns : undefined;
+        const expectedTxt = jsonEl?.value ? mod.readRecord(mod.formBody(jsonEl.value), domain, selector).dns : undefined;
         const res = await mod.checkDomainLive(domain, selector, expectedTxt, undefined, {
           witnesses: document.getElementById('sdpp-check-witnesses').checked,
           website: document.getElementById('sdpp-check-site').checked,

@@ -852,7 +852,7 @@ test.describe('archived DNSSEC chains, na= retirement, and RFC 4998 §5.3 renewa
 
     const dnssecRetired = async () => ({ txt: [retiredTxt], state: 'secure' as DnssecState });
     const dnsHttpsRetired = liveResolver('Cloudflare', false, async () => ({ txt: [retiredTxt], state: 'insecure' }));
-    const httpsRetired = async () => utf8.encode(`${httpsRecordLine(sample.parsed.domain, sample.parsed.selector, retiredTxt)}\n`);
+    const httpsRetired = async () => utf8.encode(`${httpsRecordLine(sample.parsed.domain, sample.parsed.selector, retiredTxt, sample.pub)}\n`);
 
     // 1. Untimestamped record -> fails closed as Unable to verify with keyNotAfter populated
     const noTs = (await verify(sample.data, utf8.encode(`${sample.baseRecord}\n`), {

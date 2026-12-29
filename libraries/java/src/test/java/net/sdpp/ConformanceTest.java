@@ -53,8 +53,9 @@ import static org.junit.jupiter.api.DynamicTest.dynamicTest;
 class ConformanceTest {
     @Test
     void keyRecordWitnesses() {
-        var f = read("sdpp-witness-cases-02.json");
-        var expected = Sdpp.inspectKeyFile(ascii(text(f, "https_record")));
+        var f = read("sdpp-witness-cases-03.json");
+        assertEquals(text(REF, "https_body"), text(f, "https_record") + "\n");
+        var expected = Sdpp.inspectKeyFile(ascii(text(f, "https_record") + "\n"));
         assertEquals(text(f, "url"), expected.url());
         for (var test : f.get("cases")) {
             var rows = new ArrayList<Witness>();
@@ -88,7 +89,7 @@ class ConformanceTest {
                 return switch (state) {
                     case "timeout" -> null;
                     case "revoked" -> new Answer(List.of("v=SDPP1; a=mldsa87; ph="), "insecure");
-                    case "changed" -> new Answer(List.of(text(f, "record")), "insecure");
+                    case "changed" -> new Answer(List.of(DNS_TXT + "; na=1"), "insecure");
                     case "secure", "indeterminate" -> new Answer(List.of(DNS_TXT), state);
                     default -> new Answer(List.of(DNS_TXT), "insecure");
                 };
@@ -106,12 +107,12 @@ class ConformanceTest {
         var policy = new Witness.Policy(Witness.Policy.defaults().ids(), 2, 0, (url, limit, at) -> {
             if (at != null) {
                 assertTrue(url.endsWith("id_/" + text(REF, "https_url")));
-                assertEquals(512, limit);
+                assertEquals(4096, limit);
                 return ascii(text(REF, "https_body"));
             }
             var indexes = f.get("indexes");
             String index = url.startsWith("https://arquivo.pt/") ? text(indexes, "arquivo") : indexes.get("ia").toString();
-            return utf8(index.replace("2026", "2016").replace(text(f, "url"), text(REF, "https_url")));
+            return utf8(index.replace("2026", "2016"));
         });
         var report = Sdpp.verify(CONTENT, VerifyOptions.builder().sidecar(sidecar).witness(policy)
                 .lookupProvider((owner, id) -> new Answer(List.of(DNS_TXT), "insecure")).fetchHttpsKey(Fixtures::noNetwork).build());
@@ -136,7 +137,7 @@ class ConformanceTest {
         }
     }
 
-    // ---- 1. sdpp-test-vectors-01.json ----
+    // ---- 1. sdpp-test-vectors-02.json ----
 
     @TestFactory
     Stream<DynamicTest> referenceVectors() {
@@ -177,14 +178,11 @@ class ConformanceTest {
         String ph = Sdpp.keyFingerprint(pk);
         got.put("https_url", Sdpp.httpsKeyUrl(domain, selector, ph));
         got.put("https_body", Sdpp.httpsKeyFile(pk, domain, selector));
-        got.put("pub_url", Sdpp.publicKeyUrl(domain, selector, ph));
-        got.put("pub_body", Sdpp.publicKeyFile(pk, domain, selector));
-        for (String type : List.of("https", "pub")) {
-            String url = text(v, type + "_url");
-            var file = Sdpp.validateKeyFile(utf8(text(v, type + "_body")), domain, selector, alg, ph,
-                    url.substring(url.lastIndexOf('/') + 1));
-            assertEquals(url, file.url());
-        }
+        String url = text(v, "https_url");
+        var file = Sdpp.validateKeyFile(utf8(text(v, "https_body")), domain, selector, alg, ph,
+                url.substring(url.lastIndexOf('/') + 1));
+        assertEquals(url, file.url());
+        assertArrayEquals(pk, b64(file.publicKeyBase64()));
         byte[] content = hex(v.get("content_hex").asText());
         byte[] digest = Core.sha512(content);
         got.put("content_hash_base64", b64(digest));
@@ -366,7 +364,7 @@ class ConformanceTest {
         assertEquals(lookups, net.keyCalls, "lookupTxt calls");
     }
 
-    // ---- 3. sdpp-dns-assurance-cases-01.json ----
+    // ---- 3. sdpp-dns-assurance-cases-02.json ----
 
     @Test
     void publisherDeadlineCancelsStalledTransport() {
@@ -386,7 +384,7 @@ class ConformanceTest {
 
     @Test
     void dnsWireCases() throws Exception {
-        JsonNode f = read("sdpp-dns-assurance-cases-01.json");
+        JsonNode f = read("sdpp-dns-assurance-cases-02.json");
         var owner = org.xbill.DNS.Name.fromString(DNS_OWNER + ".");
         var query = Doh.buildQuery(owner, org.xbill.DNS.Type.TXT);
         byte[] bytes = query.toWire();
@@ -407,7 +405,7 @@ class ConformanceTest {
 
     @TestFactory
     Stream<DynamicTest> dnsAssurance() {
-        JsonNode f = read("sdpp-dns-assurance-cases-01.json");
+        JsonNode f = read("sdpp-dns-assurance-cases-02.json");
         assertEquals(REF.get("id").asText(), f.get("vector").asText());
         assertEquals(DNS_OWNER, f.get("dns_owner").asText());
         return list(f.get("cases")).stream().map(c -> dynamicTest(c.get("id").asText(), () -> dnsCase(c)));
@@ -443,7 +441,7 @@ class ConformanceTest {
 
     @TestFactory
     Stream<DynamicTest> redirectCases() {
-        JsonNode f = read("sdpp-dns-assurance-cases-01.json");
+        JsonNode f = read("sdpp-dns-assurance-cases-02.json");
         List<JsonNode> cases = list(f.get("redirect_cases"));
         assertFalse(cases.isEmpty());
         return cases.stream().map(c -> dynamicTest(c.get("status").asInt() + " " + c.get("domain").asText() + " -> "

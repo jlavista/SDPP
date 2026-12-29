@@ -148,13 +148,16 @@ func keyLine(t *testing.T, key *sdpp.PrivateKey) string {
 }
 
 // zone is a fake DNS zone: owner name (selector._sdpp.domain) -> key record line, all with one
-// DNSSEC state. In an insecure zone the publisher serves a labeled line at the hash URL.
+// DNSSEC state. A simulated website needs the actual public key, not just its digest.
 type zone struct {
 	state   string
 	records map[string]string
+	keys    map[string][]byte
 }
 
-func newZone(state string) *zone { return &zone{state: state, records: map[string]string{}} }
+func newZone(state string) *zone {
+	return &zone{state: state, records: map[string]string{}, keys: map[string][]byte{}}
+}
 
 // fakeDNS answers the key lookups of "sdpp verify" from a new zone until the test ends.
 func fakeDNS(t *testing.T, state string) *zone {
@@ -193,7 +196,7 @@ func (z *zone) fetchHTTPSKey(domain, selector, ph string) ([]byte, error) {
 		return nil, err
 	}
 	if line, ok := z.records[owner]; ok && z.state == "insecure" {
-		body, err := sdpp.HTTPSRecordFile(domain, selector, ph, line)
+		body, err := sdpp.HTTPSRecordFile(domain, selector, ph, line, z.keys[ph])
 		return []byte(body), err
 	}
 	return nil, errors.New("HTTP 404")
@@ -209,7 +212,7 @@ func (z *zone) lookupKey(domain, selector, _ string) (sdpp.Answer, error) {
 }
 
 // publisher serves the files of a fake publisher web site to check-domain: path -> body, HTTP 200,
-// text/plain and CORS-readable; any other path is HTTP 404.
+// application/json and CORS-readable; any other path is HTTP 404.
 type publisher map[string]string
 
 func (p publisher) get(_, path string, limit int) (*getResponse, error) {
@@ -217,7 +220,7 @@ func (p publisher) get(_, path string, limit int) (*getResponse, error) {
 	if !ok {
 		return &getResponse{Status: 404, ContentType: "text/html", CORS: "*"}, nil
 	}
-	res := &getResponse{Status: 200, ContentType: "text/plain", CORS: "*", Body: []byte(body)}
+	res := &getResponse{Status: 200, ContentType: "application/json", CORS: "*", Body: []byte(body)}
 	if len(body) > limit {
 		res.Body, res.Truncated = res.Body[:limit], true
 	}

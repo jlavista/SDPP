@@ -379,7 +379,7 @@ class Wave2RegressionTest {
     void dohAlternateHostAndHttpsBareCr() {
         assertNull(Doh.alternateHost("www.com"));
         String ph = Sdpp.keyFingerprint(KEY.publicKey());
-        String path = "/.well-known/sdpp/" + Sdpp.keyFileStem(ph) + ".txt";
+        String path = "/.well-known/sdpp/" + Sdpp.keyFileStem(ph) + ".json";
         assertFalse(Doh.redirectAllowed("www.com", "k1", ph, 301, "https://com" + path));
         assertEquals("www.example.com", Doh.alternateHost("example.com"));
         assertTrue(Doh.redirectAllowed("example.com", "k1", ph, 301, "https://www.example.com" + path));
@@ -387,11 +387,11 @@ class Wave2RegressionTest {
         assertFalse(Doh.redirectAllowed("example.com", "k1", ph, 301, "https://www.example.com" + path + "\r"));
 
         String txt = Sdpp.httpsKeyFile(KEY.publicKey(), "example.com", "k1").stripTrailing();
-        for (String eol : List.of("", "\n", "\r\n"))
-            assertEquals(ph, PublishedKey.parse(ascii(txt + eol), PublishedKey.Source.CONFIRMATION).ph());
-        assertThrows(SdppFormatException.class, () -> Sdpp.inspectKeyFile(ascii(txt + "\r")));
-        assertThrows(SdppFormatException.class, () -> Sdpp.inspectKeyFile(ascii(txt + "\r\n")));
-        assertThrows(SdppFormatException.class, () -> PublishedKey.parse(ascii(txt + "\r\n"), PublishedKey.Source.ARCHIVE));
+        for (var source : PublishedKey.Source.values()) {
+            assertEquals(ph, PublishedKey.parse(ascii(txt + "\n"), source).ph());
+            for (String eol : List.of("", "\r", "\r\n", "\n\n"))
+                assertThrows(SdppFormatException.class, () -> PublishedKey.parse(ascii(txt + eol), source));
+        }
     }
 
     // ---- 4. PDF duplicate dict key, /ObjStm inspection, duplicate %SDPP-BEGIN ----

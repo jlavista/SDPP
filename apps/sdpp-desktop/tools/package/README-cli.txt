@@ -19,9 +19,9 @@ self-contained program: no installer, no runtime, nothing else to download.
   sdpp witness save --domain example.org --selector press1
 
 keygen creates an ML-DSA-87 key (--alg mldsa65 for smaller signatures) and
-writes three files: press1.pem (the private key, encrypted with your
-passphrase), STEM.txt (the labeled website record) and STEM.pub
-(the labeled public key). STEM comes from the key fingerprint. press1.pem
+writes two files: press1.pem (the private key, encrypted with your
+passphrase) and STEM.json (the public key record). STEM comes from
+the key fingerprint. press1.pem
 starts with two lines that name example.org and press1, so signing needs
 only --key. You can send the signed file privately. Only key information
 needs to be public.
@@ -46,8 +46,10 @@ on errors.
 
 Before signing, publish the key record. DNSSEC is recommended: an
 authenticated TXT record is enough. Publish the printed DNS line at
-press1._sdpp.example.org. With unsigned DNS, serve the labeled file at
-https://example.org/.well-known/sdpp/STEM.txt. Check that
+press1._sdpp.example.org. With unsigned DNS, serve the JSON file at
+https://example.org/.well-known/sdpp/STEM.json unchanged: HTTP 200,
+application/json, no redirect, at most 4096 bytes including exactly
+one final LF (not CRLF). Check that
 three independent resolvers agree, then use "sdpp witness save" and
 "sdpp witness status" to request and confirm a matching capture.
 
@@ -56,14 +58,15 @@ resolvers must agree. Public archives then see the key record URL and
 your address, not your document. Disable them with --no-witness.
 Publisher HTTPS confirmation requires --confirm-publisher.
 "witness status" checks DNS and archives without visiting the publisher.
-"check-domain" visits the publisher even with --no-witness.
+"check-domain" visits the publisher for unsigned DNS even with --no-witness.
 See "sdpp help witness" for saving and "sdpp help evidence" for adding
 links to signed files. A Perma.cc link is for inspection only.
 
 Use a new selector for each key. Refresh the witness copy after changes.
 Automatic submissions require --confirm and may be permanent. Never
 wait for an archive before revoking in DNS. Keep the original ph to
-capture the labeled tombstone at the old URL with "witness save --ph".
+capture the JSON tombstone at the old URL with "witness save --ph".
+Update or retire any legacy website copies separately.
 Use "inspect-key FILE" offline or explicitly contact the publisher with
 "lookup-key --domain DOMAIN --selector NAME --ph PH". Neither verifies trust.
 

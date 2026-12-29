@@ -4,7 +4,7 @@
  * @file plugins/generic/sdpp/SdppPlugin.php
  * Open Journal Systems (OJS 3.3 / 3.4) GenericPlugin for SDPP Provenance.
  *
- * - Serves /.well-known/sdpp/<hash-stem>.{txt,pub} with exact text/plain + CORS headers.
+ * - Serves /.well-known/sdpp/<hash-stem>.json with application/json + CORS headers.
  * - Automatically signs published PDF galleys (embedded ML-DSA + RFC 3161 timestamp)
  *   on Publication::publish when the standalone sdpp CLI is configured.
  * - Displays an SDPP verification notice on published article landing pages.
@@ -152,7 +152,7 @@ class SdppPlugin extends SdppBaseGenericPlugin {
     }
 
     /**
-     * Intercepts /.well-known/sdpp/<hash-stem>.{txt,pub} requests routed into OJS.
+     * Intercepts /.well-known/sdpp/<hash-stem>.json requests routed into OJS.
      */
     public function handleWellKnownRequest(string $hookName, array $args): bool {
         $rawUri = isset($_SERVER['REQUEST_URI']) ? (string) $_SERVER['REQUEST_URI'] : '';
@@ -161,13 +161,13 @@ class SdppPlugin extends SdppBaseGenericPlugin {
             return false;
         }
         $tail = substr($path, strlen('/.well-known/sdpp/'));
-        if (!preg_match('/^([a-z2-7]{4}(?:-[a-z2-7]{4}){4})\.(txt|pub)$/D', $tail, $m)) {
+        if (!preg_match('/^([a-z2-7]{4}(?:-[a-z2-7]{4}){4})\.json$/D', $tail, $m)) {
             return false;
         }
 
         $app = class_exists('APP\core\Application') ? \APP\core\Application::get() : \Application::get();
         $context = $app->getRequest()->getContext();
-        SdppWellKnownHandler::serve($this, (int) ($context?->getId() ?? 0), $m[1], $m[2]);
+        SdppWellKnownHandler::serve($this, (int) ($context?->getId() ?? 0), $m[1]);
         return true;
     }
 

@@ -2,6 +2,7 @@ package sdpp
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
@@ -26,8 +27,9 @@ const maxReplays = 8
 const maxIndexBytes = 65536
 
 var (
-	witPattern   = regexp.MustCompile(`^([a-z0-9-]{1,16}):([a-zA-Z0-9_.-]{1,128})$`)
-	permaPattern = regexp.MustCompile(`^[A-Z0-9]{4}-[A-Z0-9]{4}$`)
+	errWitnessLimit = errors.New("witness response exceeds size limit")
+	witPattern      = regexp.MustCompile(`^([a-z0-9-]{1,16}):([a-zA-Z0-9_.-]{1,128})$`)
+	permaPattern    = regexp.MustCompile(`^[A-Z0-9]{4}-[A-Z0-9]{4}$`)
 )
 
 // CheckWitnessPointer validates the unsigned value, not a URL or an assertion of publication.
@@ -156,7 +158,7 @@ type WitnessOptions struct {
 	Threshold *int64
 	// Refresh bypasses cached observations when a publisher rechecks a new capture.
 	Refresh bool
-	// Get replaces the bounded HTTP 200 transport. No automatic redirects.
+	// Get replaces the bounded HTTP 200 transport. Return decoded bytes, without following redirects.
 	Get func(ctx context.Context, address string, limit int, at int64) ([]byte, error)
 }
 
@@ -221,8 +223,8 @@ func assessWitnesses(rows []Witness, now, threshold int64, minimum int) *Witness
 }
 
 type capture struct {
-	at        int64
-	line, url string
+	at                          int64
+	domain, selector, line, url string
 }
 type witnessEntry struct {
 	rows    []capture
@@ -267,22 +269,62 @@ func getWitness(ctx context.Context, address string, limit int, at int64) ([]byt
 		witnessCache.backoff[req.URL.Host] = time.Now().Add(time.Duration(max(seconds, 60)) * time.Second)
 		witnessCache.Unlock()
 	}
+	if at >= 0 {
+		return ReadWitnessReplay(resp, at)
+	}
 	if resp.StatusCode != 200 {
 		return nil, fmt.Errorf("witness HTTP %d", resp.StatusCode)
 	}
-	if coding := resp.Header.Get("Content-Encoding"); coding != "" && !strings.EqualFold(coding, "identity") {
+	if coding := strings.Join(resp.Header.Values("Content-Encoding"), ","); coding != "" && !strings.EqualFold(coding, "identity") {
 		return nil, errors.New("unexpected witness content encoding")
 	}
-	if date := resp.Header.Get("Memento-Datetime"); at >= 0 && date != "" {
+	return boundedWitnessBody(resp.Body, limit)
+}
+
+// ReadWitnessReplay reads an untrusted raw archive replay at a UTC Unix time.
+// The caller must check the exact original URL and status, disable redirects,
+// close resp.Body and validate the returned record. Some archives send gzip
+// even when asked for identity. Limit both the wire and decoded representations.
+func ReadWitnessReplay(resp *http.Response, at int64) ([]byte, error) {
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("witness HTTP %d", resp.StatusCode)
+	}
+	if date := resp.Header.Get("Memento-Datetime"); date != "" {
 		if t, err := http.ParseTime(date); err != nil || t.Unix() != at {
 			return nil, errors.New("wrong replay time")
 		}
 	}
-	data, err := io.ReadAll(io.LimitReader(resp.Body, int64(limit)+1))
-	if err == nil && len(data) > limit {
-		err = errors.New("witness response exceeds size limit")
+	var body io.Reader = resp.Body
+	switch strings.ToLower(strings.TrimSpace(strings.Join(resp.Header.Values("Content-Encoding"), ","))) {
+	case "", "identity":
+	case "gzip":
+		if !resp.Uncompressed {
+			compressed, err := boundedWitnessBody(body, 8192)
+			if err != nil {
+				return nil, err
+			}
+			reader, err := gzip.NewReader(bytes.NewReader(compressed))
+			if err != nil {
+				return nil, err
+			}
+			defer reader.Close()
+			body = reader
+		}
+	default:
+		return nil, errors.New("unexpected witness content encoding")
 	}
-	return data, err
+	return boundedWitnessBody(body, MaxHTTPSKeyFile)
+}
+
+func boundedWitnessBody(body io.Reader, limit int) ([]byte, error) {
+	data, err := io.ReadAll(io.LimitReader(body, int64(limit)+1))
+	if len(data) > limit {
+		return nil, errWitnessLimit
+	}
+	if err != nil {
+		return nil, err
+	}
+	return data, nil
 }
 
 func captureDates(id, target string, index []byte, now int64) ([]string, bool, error) {
@@ -354,7 +396,7 @@ func readWitness(ctx context.Context, id, target string, now int64, opts Witness
 		params.Set("limit", limit)
 	}
 	data, err := get(ctx, index+"?"+params.Encode(), maxIndexBytes, -1)
-	if len(data) > maxIndexBytes {
+	if len(data) > maxIndexBytes || errors.Is(err, errWitnessLimit) {
 		return nil, true, errors.New("witness index exceeds size limit")
 	}
 	if err != nil {
@@ -371,10 +413,9 @@ func readWitness(ctx context.Context, id, target string, now int64, opts Witness
 		if err != nil {
 			return rows, truncated, err
 		}
-		line := strings.TrimSuffix(string(body), "\n")
 		// A different well-formed record at this exact URL is a conflict, not an unavailable capture.
-		if _, err := parsePublicFile(body, true); err == nil {
-			rows = append(rows, capture{date.Unix(), line, link})
+		if f, err := parsePublicFile(body, true); err == nil {
+			rows = append(rows, capture{date.Unix(), f.Domain, f.Selector, f.dnsLine(), link})
 		}
 	}
 	return rows, truncated, nil
@@ -432,12 +473,13 @@ func CheckWitnesses(ctx context.Context, domain, selector, line string, pointers
 // revoked selector, supply the saved original fingerprint and the DNS tombstone.
 // A matching capture is not authorization and never overrides DNS revocation.
 func CheckWitnessesAt(ctx context.Context, domain, selector, ph, line string, pointers []string, options WitnessOptions) (*WitnessReport, error) {
-	file, err := HTTPSRecordFile(domain, selector, ph, line)
+	target, err := HTTPSKeyURL(domain, selector, ph)
 	if err != nil {
 		return nil, err
 	}
-	target, _ := HTTPSKeyURL(domain, selector, ph)
-	expected := strings.TrimSuffix(file, "\n")
+	if _, err := publicationRecord(ph, line); err != nil {
+		return nil, err
+	}
 	opts, err := options.policy()
 	if err != nil {
 		return nil, err
@@ -468,10 +510,11 @@ func CheckWitnessesAt(ctx context.Context, domain, selector, ph, line string, po
 				}
 				lookup, cancel := context.WithTimeout(ctx, timeout)
 				defer cancel()
-				entry := cachedWitness(lookup, id, target, expected, now, opts)
+				entry := cachedWitness(lookup, id, target, selector+":"+line, now, opts)
 				w.Note = entry.note
 				for _, c := range entry.rows {
-					w.Observations = append(w.Observations, Observation{c.at, c.line == expected, c.url})
+					match := c.domain == domain && c.selector == selector && c.line == line
+					w.Observations = append(w.Observations, Observation{c.at, match, c.url})
 				}
 			}
 			rows[i] = w

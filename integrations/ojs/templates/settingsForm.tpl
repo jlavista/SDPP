@@ -26,7 +26,7 @@ $(function() {
 				</p>
 				<p>Use DNSSEC if available. Use a fresh selector and publish the DNS record. For unsigned DNS, <a href="https://sdpp.net/publishers.html#witnesses">request a capture</a> and select both checks below to confirm publication before signing.</p>
 				<p><label><input type="checkbox" id="sdpp-check-witnesses" checked /> Check the public record after three resolvers agree on unsigned DNS. Internet Archive and Arquivo.pt see your IP address and key URL.</label></p>
-				<p><label><input type="checkbox" id="sdpp-check-site" /> Fetch the website files (.txt and optional .pub).</label></p>
+				<p><label><input type="checkbox" id="sdpp-check-site" /> Fetch the website JSON record.</label></p>
 				<button type="button" class="pkp_button" id="sdpp-ojs-check-btn">Check domain setup</button>
 				<div id="sdpp-ojs-msg" style="margin-top:6px;"></div>
 				<div id="sdpp-ojs-dns" style="display:none;margin-top:8px;padding:8px;background:#f8fafc;border:1px solid #cbd5e1;border-radius:4px;">
@@ -35,11 +35,9 @@ $(function() {
 					<div>Value: <code id="sdpp-ojs-dns-val"></code></div>
 				</div>
 			{/fbvFormSection}
-			{fbvFormSection label="Labeled website record (.txt), not the DNS TXT value" for="sdpp_txt"}
-				{fbvElement type="textarea" id="sdpp_txt" name="keyTxt" value=$keyTxt rows=2}
-			{/fbvFormSection}
-			{fbvFormSection label="Optional labeled public key (.pub)" for="sdpp_pub"}
-				{fbvElement type="textarea" id="sdpp_pub" name="keyPub" value=$keyPub rows=4}
+			{fbvFormSection label="Publisher JSON line (.json), not the DNS TXT value" for="sdpp_json"}
+				{fbvElement type="textarea" id="sdpp_json" name="keyJson" value=$keyJson rows=4}
+				<p>A legacy selector without a public key stays reserved but unpublished until you supply matching JSON with the original key.</p>
 			{/fbvFormSection}
 		{/fbvFormArea}
 

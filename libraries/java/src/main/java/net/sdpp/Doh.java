@@ -168,9 +168,12 @@ final class Doh {
         }
     }
 
+    static boolean hasMediaType(String contentType, String mediaType) {
+        return contentType.split(";", 2)[0].strip().toLowerCase(Locale.ROOT).equals(mediaType);
+    }
+
     static void checkResponse(int status, String contentType, String encoding, String mediaType) {
-        String media = contentType.split(";", -1)[0].strip().toLowerCase(Locale.ROOT);
-        if (status != 200 || !media.equals(mediaType) || !encoding.equals("identity")) {
+        if (status != 200 || !hasMediaType(contentType, mediaType) || !encoding.equals("identity")) {
             throw new SdppDiscoveryException("Unexpected response (HTTP " + status + "; expected " + mediaType + ")");
         }
     }
@@ -586,7 +589,7 @@ final class Doh {
     static boolean redirectAllowed(String domain, String selector, String ph, int status, String location) {
         try {
             Core.owner(domain, selector);
-            return redirectOk(domain, "/.well-known/sdpp/" + Sdpp.keyFileStem(ph) + ".txt", status, location);
+            return redirectOk(domain, "/.well-known/sdpp/" + Sdpp.keyFileStem(ph) + ".json", status, location);
         } catch (RuntimeException e) {
             return false;
         }
@@ -637,12 +640,12 @@ final class Doh {
     }
 
     /**
-     * GETs {@code https://<domain>/.well-known/sdpp/<hash-stem>.txt} (8-second budget, at most 512 octets) and returns
+     * GETs {@code https://<domain>/.well-known/sdpp/<hash-stem>.json} (8-second budget, at most 4096 octets) and returns
      * the body, following at most one redirect allowed by {@link #redirectAllowed}.
      */
     static byte[] fetchHttpsKey(String domain, String selector, String ph) {
         Core.owner(domain, selector);
-        return publisherFetch(domain, "/.well-known/sdpp/" + Sdpp.keyFileStem(ph) + ".txt", Core.MAX_HTTPS_KEY_FILE, 8,
+        return publisherFetch(domain, "/.well-known/sdpp/" + Sdpp.keyFileStem(ph) + ".json", Core.MAX_HTTPS_KEY_FILE, 8,
                 "Publisher HTTPS key unavailable or invalid", Doh::publisherGet);
     }
 
@@ -702,7 +705,7 @@ final class Doh {
 
     /**
      * One GET of {@code https://<host><path>} from a public address of host, without following redirects: a 301, 302,
-     * 307 or 308 response yields its status and Location; anything else must be HTTP 200 {@code text/plain} of at
+     * 307 or 308 response yields its status and Location; anything else must be HTTP 200 {@code application/json} of at
      * most {@code limit} octets.
      */
     private static Got publisherGet(String host, String path, int limit, long deadline) throws IOException {
@@ -765,7 +768,7 @@ final class Doh {
         }
         try (SSLSocket s = tls) {
             OutputStream out = s.getOutputStream();
-            String request = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nAccept: text/plain\r\n"
+            String request = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\nAccept: application/json\r\n"
                     + "Accept-Encoding: identity\r\nUser-Agent: " + USER_AGENT + "\r\nConnection: close\r\n\r\n";
             out.write(request.getBytes(StandardCharsets.US_ASCII));
             out.flush();
@@ -825,7 +828,7 @@ final class Doh {
                 return new Got(status, headers.getOrDefault("location", ""), null);
             }
             checkResponse(status, headers.getOrDefault("content-type", ""),
-                    headers.getOrDefault("content-encoding", "identity"), "text/plain");
+                    headers.getOrDefault("content-encoding", "identity"), "application/json");
             String te = headers.getOrDefault("transfer-encoding", "").toLowerCase(Locale.ROOT);
             InputStream body;
             if (te.contains("chunked")) {

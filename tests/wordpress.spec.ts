@@ -76,6 +76,7 @@ interface Traffic { hosts: Set<string>; rest: { path: string; body: string }[]; 
 async function openSettings(context: BrowserContext, plugin: Map<string, Buffer>, php: (mode: string, input: string) => string,
                             record: string, dnsLine?: string) {
   const ph = record.split('ph=')[1].split(';')[0];
+  // Upgraded site with a Preview 9 fingerprint-only selector: no JSON until the key is supplied.
   const txt = record.replace('SDPP1; ', 'SDPP1; d=example.org; s=press1; ');
   const settings = { domain: 'example.org', active_selector: 'press1', selectors: { press1: { d: 'example.org', s: 'press1', ph, txt, pub: '' } },
     embed: true, timestamp: false, auto_sign: false, cli_path: '' };
@@ -182,6 +183,7 @@ test('the packaged WordPress plugin signs in the browser only as the published k
   expect(JSON.parse(php('label', keys.good))).toEqual({ domain: 'example.org', selector: 'press1', encrypted: true });
 
   let { page, traffic } = await openSettings(context, plugin, php, goodTxt);
+  await expect(page.getByText('Supply the original key or matching publisher JSON', { exact: false })).toHaveCount(1);
   await expect(page.locator('#sdpp-key-help')).toContainText('press1._sdpp.example.org');
   for (const [pem, why] of [
     [keys.otherDomain, 'This key signs as press1._sdpp.other.org, but this site signs as press1._sdpp.example.org'],
@@ -231,9 +233,8 @@ test('the packaged WordPress plugin signs in the browser only as the published k
   await expect(page.locator('#sdpp-step1-status')).toHaveClass(/is-ok/);
   expect(traffic.rest.at(-1)!.path).toMatch(/\/selector$/);
   const uploaded = JSON.parse(traffic.rest.at(-1)!.body);
-  expect(uploaded).toMatchObject({ domain: 'example.org', selector: 'press9',
-    txt: sdpp.httpsRecordLine('example.org', 'press9', existingTxt),
-    pub: `v=SDPP1; d=example.org; s=press9; a=mldsa65; p=${sdpp.base64(sdpp.publicKeyOf(existing))}` });
+  expect(uploaded).toEqual({ domain: 'example.org', selector: 'press9', set_active: true,
+    json: sdpp.httpsRecordLine('example.org', 'press9', existingTxt, sdpp.publicKeyOf(existing)) + '\n' });
   await expect(page.locator('#sdpp-live-wellknown-url')).toHaveText(sdpp.httpsKeyUrl('example.org', 'press9', existingTxt.split('ph=')[1]));
   await expect(page.locator('#sdpp-dns-value')).toHaveText(existingTxt);
   await expect(page.locator('#sdpp-step1-status')).toContainText('press9._sdpp.example.org');

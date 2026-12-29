@@ -582,12 +582,15 @@ fn agent(timeout: Duration) -> ureq::AgentBuilder {
     ureq::AgentBuilder::new().redirects(0).timeout(timeout).try_proxy_from_env(false)
 }
 
+pub(crate) fn has_media_type(response: &ureq::Response, media_type: &str) -> bool {
+    response.header("content-type").unwrap_or("").split(';').next().unwrap_or("").trim().eq_ignore_ascii_case(media_type)
+}
+
 /// Reads a 200 response body of the expected media type within the size and time limits.
 fn read_body(response: ureq::Response, media_type: &str, limit: usize, deadline: Instant) -> Result<Vec<u8>> {
     let status = response.status();
-    let ctype = response.header("content-type").unwrap_or("").split(';').next().unwrap_or("").trim().to_ascii_lowercase();
     let encoding = response.header("content-encoding").unwrap_or("identity");
-    if status != 200 || ctype != media_type || encoding != "identity" {
+    if status != 200 || !has_media_type(&response, media_type) || encoding != "identity" {
         return disc(format!("Unexpected response (HTTP {status}; expected {media_type})"));
     }
     let mut body = vec![];
@@ -804,7 +807,7 @@ fn fetch_once(host: &str, resource: &Resource, deadline: Instant) -> Result<Fetc
         // Pin the TCP address to the checked resolution; TLS and Host use the requested host name.
         let pinned = SocketAddr::new(*ip, 443);
         let client = builder.resolver(move |_: &str| -> std::io::Result<Vec<SocketAddr>> { Ok(vec![pinned]) }).build();
-        let result = client.get(&url).set("Accept", "text/plain").set("Accept-Encoding", "identity").call();
+        let result = client.get(&url).set("Accept", "application/json").set("Accept-Encoding", "identity").call();
         let response = match result {
             Ok(r) => r,
             Err(ureq::Error::Status(_, r)) => r,
@@ -819,7 +822,7 @@ fn fetch_once(host: &str, resource: &Resource, deadline: Instant) -> Result<Fetc
         if matches!(status, 301 | 302 | 307 | 308) {
             return Ok(Fetched::Redirect(status, response.header("location").unwrap_or("").to_string()));
         }
-        return read_body(response, "text/plain", resource.limit, deadline).map(Fetched::Body);
+        return read_body(response, "application/json", resource.limit, deadline).map(Fetched::Body);
     }
     disc("Publisher HTTPS could not connect")
 }
@@ -896,7 +899,7 @@ fn redirect_ok(domain: &str, path: &str, status: u16, location: &str) -> Option<
 }
 
 /// True when a publisher HTTPS key response with `status` and `Location` may be followed: status 301, 302, 307
-/// or 308 to `https://<alternate>/.well-known/sdpp/<hash-stem>.txt` on the default port, without userinfo, query or
+/// or 308 to `https://<alternate>/.well-known/sdpp/<hash-stem>.json` on the default port, without userinfo, query or
 /// fragment, where the alternate is `www.<domain>` or `<domain>` without its leading `www.` label (at least two
 /// labels remaining). A relative `Location` is resolved against the request URL first.
 pub fn redirect_allowed(domain: &str, selector: &str, ph: &str, status: u16, location: &str) -> bool {
@@ -921,8 +924,8 @@ fn fetch(domain: &str, resource: &Resource, budget: Duration) -> Result<Vec<u8>>
     }
 }
 
-/// GETs `https://<domain>/.well-known/sdpp/<hash-stem>.txt` (HTTPS only, no credentials, query or referrer, at most
-/// 512 octets, HTTP 200 and `text/plain`), following at most one redirect allowed by [`redirect_allowed`], and
+/// GETs `https://<domain>/.well-known/sdpp/<hash-stem>.json` (HTTPS only, no credentials, query or referrer, at most
+/// 4096 octets, HTTP 200 and `application/json`), following at most one redirect allowed by [`redirect_allowed`], and
 /// returns the body. Connections are pinned to the checked public addresses of the host.
 pub fn fetch_https_key(domain: &str, selector: &str, ph: &str) -> Result<Vec<u8>> {
     let path = https_path(domain, selector, ph)?;
@@ -944,7 +947,7 @@ mod tests {
         use base64::{Engine, engine::general_purpose::STANDARD};
         let root = std::env::var_os("SDPP_REPO").map(std::path::PathBuf::from)
             .unwrap_or_else(|| std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../.."));
-        let fixture = std::fs::read(root.join("fixtures/sdpp-dns-assurance-cases-01.json")).unwrap();
+        let fixture = std::fs::read(root.join("fixtures").join("sdpp-dns-assurance-cases-02.json")).unwrap();
         let f: serde_json::Value = serde_json::from_slice(&fixture).unwrap();
         let name = Name::from_text(f["dns_owner"].as_str().unwrap());
         let cases = f["wire_cases"].as_array().unwrap();
@@ -1042,7 +1045,7 @@ mod tests {
     #[test]
     fn redirect_rules() {
         let ph = crate::core::b64(&[0; 64]);
-        let file = "aaaa-aaaa-aaaa-aaaa-aaaa.txt";
+        let file = "aaaa-aaaa-aaaa-aaaa-aaaa.json";
         let ok = |d: &str, status: u16, loc: &str| redirect_allowed(d, "key1", &ph, status, &loc.replace("{file}", file));
         assert!(ok("example.org", 301, "https://www.example.org/.well-known/sdpp/{file}"));
         assert!(ok("example.org", 308, "https://www.example.org:443/.well-known/sdpp/{file}"));
@@ -1057,8 +1060,9 @@ mod tests {
         assert!(!ok("example.org", 301, "https://u@www.example.org/.well-known/sdpp/{file}"));
         assert!(!ok("example.org", 301, "https://www.example.org/.well-known/sdpp/{file}?x=1"));
         assert!(!ok("example.org", 301, "https://www.example.org/.well-known/sdpp/{file}#f"));
-        assert!(!ok("example.org", 301, "https://www.example.org/.well-known/sdpp/key1.txt"));
-        assert!(!ok("example.org", 301, "https://www.example.org/.well-known/sdpp/aaaa-aaaa-aaaa-aaaa-aaab.txt"));
+        assert!(!ok("example.org", 301, "https://www.example.org/.well-known/sdpp/key1.json"));
+        assert!(!ok("example.org", 301, "https://www.example.org/.well-known/sdpp/aaaa-aaaa-aaaa-aaaa-aaab.json"));
+        assert!(!ok("example.org", 301, "https://www.example.org/.well-known/sdpp/aaaa-aaaa-aaaa-aaaa-aaaa.txt"));
         assert!(!ok("example.org", 301, "https://evil.example/.well-known/sdpp/{file}"));
         assert!(!ok("example.org", 301, "https://example.org/.well-known/sdpp/{file}"));
         assert!(!ok("example.org", 301, "/.well-known/sdpp/{file}"));
@@ -1090,21 +1094,22 @@ mod tests {
     fn key_body_rules() {
         let read = |status: &str, headers: &str, body: &str| {
             let response: ureq::Response = format!("HTTP/1.1 {status}\r\n{headers}\r\n{body}").parse().unwrap();
-            read_body(response, "text/plain", MAX_HTTPS_BODY, Instant::now() + Duration::from_secs(6))
+            read_body(response, "application/json", MAX_HTTPS_BODY, Instant::now() + Duration::from_secs(6))
         };
-        let plain = "Content-Type: text/plain\r\n";
+        let json = "Content-Type: application/json\r\n";
         let full = "x".repeat(MAX_HTTPS_BODY);
-        assert_eq!(read("200 OK", plain, &full).unwrap().len(), MAX_HTTPS_BODY);
-        assert_eq!(read("200 OK", "Content-Type: Text/Plain; charset=utf-8\r\n", "a\n").unwrap(), b"a\n");
-        let over = read("200 OK", plain, &format!("{full}x")).unwrap_err();
+        assert_eq!(read("200 OK", json, &full).unwrap().len(), MAX_HTTPS_BODY);
+        assert_eq!(read("200 OK", "Content-Type: Application/Json; charset=utf-8\r\n", "a\n").unwrap(), b"a\n");
+        let over = read("200 OK", json, &format!("{full}x")).unwrap_err();
         assert!(over.is_discovery());
         assert_eq!(over.message(), "Response exceeds size or time limit");
         for (status, headers) in [
-            ("404 Not Found", plain),
-            ("301 Moved Permanently", plain),
+            ("404 Not Found", json),
+            ("301 Moved Permanently", json),
+            ("200 OK", "Content-Type: text/plain\r\n"),
             ("200 OK", "Content-Type: text/html\r\n"),
             ("200 OK", ""),
-            ("200 OK", "Content-Type: text/plain\r\nContent-Encoding: gzip\r\n"),
+            ("200 OK", "Content-Type: application/json\r\nContent-Encoding: gzip\r\n"),
         ] {
             let error = read(status, headers, "a\n").unwrap_err();
             assert!(error.is_discovery(), "{status} {headers:?}");

@@ -67,8 +67,8 @@ __all__ = [
     "TimestampProof", "TimestampEvidence", "KeyLabel", "KeyFile",
     "generate_key", "key_file_label", "load_key_file", "export_private_key", "load_private_key",
     "key_algorithm", "public_key", "key_fingerprint",
-    "input_domain", "dns_name", "dns_txt_record", "revocation_txt_record", "https_key_url", "https_key_file", "public_key_url",
-    "public_key_file", "key_file_stem", "PublishedKey", "inspect_key_file", "validate_key_file",
+    "input_domain", "dns_name", "dns_txt_record", "revocation_txt_record", "https_key_url", "https_key_file",
+    "key_file_stem", "PublishedKey", "inspect_key_file", "validate_key_file",
     "lookup_https_key", "https_revocation_file",
     "sign_detached", "sign_embedded", "sign_file", "sign_folder",
     "detect_format", "extract_embedded", "strip_embedded", "parse_record", "parse_sidecar",
@@ -135,24 +135,14 @@ def revocation_txt_record(algorithm: str = DEFAULT_ALGORITHM) -> str:
 
 
 def https_key_file(public: Any, domain: str, selector: str, not_after: int | None = None) -> str:
-    """The identified .txt file for the key, including any DNS retirement cutoff, plus LF."""
-    return core.identified_line(domain, selector, dns_txt_record(public, not_after)) + "\n"
+    """Canonical publisher JSON with the raw public key, fingerprint, optional retirement cutoff and final LF."""
+    raw = keys.raw_public_key(public)
+    return core.key_json(domain, selector, key_algorithm(raw), raw, not_after)
 
 
 def https_revocation_file(domain: str, selector: str, algorithm: str = DEFAULT_ALGORITHM) -> str:
     """The identified tombstone. Only the original nonempty ph can locate its publication URL."""
-    return core.identified_line(domain, selector, revocation_txt_record(algorithm)) + "\n"
-
-
-def public_key_url(domain: str, selector: str, ph: str) -> str:
-    """The optional .pub discovery file uses the same stem as the .txt record."""
-    return https_key_url(domain, selector, ph).removesuffix(".txt") + ".pub"
-
-
-def public_key_file(public: Any, domain: str, selector: str) -> str:
-    """The labeled .pub discovery file. This is not a source of trust for verifiers."""
-    raw = keys.raw_public_key(public)
-    return core.identified_line(domain, selector, f"v=SDPP1; a={key_algorithm(raw)}; p={core.b64(raw)}") + "\n"
+    return core.key_json(domain, selector, algorithm, None)
 
 
 # --- 2. Signing -----------------------------------------------------------------------------------------------
@@ -532,14 +522,14 @@ def lookup_key(domain: str, selector: str, *, resolver: str = "cloudflare") -> A
 
 
 def fetch_https_key(domain: str, selector: str, ph: str) -> bytes:
-    """GET raw bytes at `https_key_url` (512 octets, HTTP 200, `text/plain`, at most one allowed redirect)."""
+    """GET raw bytes at `https_key_url` (4096 octets, HTTP 200, `application/json`, one allowed redirect)."""
     return doh.fetch_https_key(domain, selector, ph)
 
 
 def lookup_https_key(domain: str, selector: str, ph: str | None = None, *, public: Any = None,
                      algorithm: str | None = None,
                      fetch_https_key: Callable[[str, str, str], bytes] | None = None) -> PublishedKey:
-    """Explicit, unverified publisher lookup without a DNS TXT query. Supply the original public key or full ph."""
+    """Explicit, unverified exact-URL lookup without a DNS TXT query. Supply the original public key or full ph."""
     domain = input_domain(domain)
     dns_name(domain, selector)
     if public is not None:
@@ -552,8 +542,9 @@ def lookup_https_key(domain: str, selector: str, ph: str | None = None, *, publi
         ph, algorithm = digest, key_algorithm(raw)
     if ph is None:
         raise FormatError("Expected the original public key or full ph")
-    filename = key_file_stem(ph) + ".txt"
-    body = (fetch_https_key or doh.fetch_https_key)(domain, selector, ph)
+    filename = key_file_stem(ph) + ".json"
+    body = (doh.fetch_https_key(domain, selector, ph, exact_url=True) if fetch_https_key is None
+            else fetch_https_key(domain, selector, ph))
     item = inspect_key_file(body)
     if item.ph is None:
         item.check_identity(domain, selector, algorithm)

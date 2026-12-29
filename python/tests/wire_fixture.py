@@ -40,7 +40,7 @@ if __name__ == "__main__":
     sample = sdpp.sign_detached(content, "example.org", "key1", key, time=1,
                                 source="https://source.example/never-fetch")
     txt = sdpp.dns_txt_record(sdpp.public_key(key))
-    body = sdpp.https_key_file(key, "example.org", "key1").removesuffix("\n") + "\r\n"
+    body = sdpp.https_key_file(key, "example.org", "key1")
     proofs = {str(alg): [base64.b64encode(packet.to_wire()).decode() for packet in opt_out_packets(alg)]
               for alg in (8, 13)}
     print(json.dumps({"content": base64.b64encode(content).decode(), "record": sample.decode().rstrip("\n"),

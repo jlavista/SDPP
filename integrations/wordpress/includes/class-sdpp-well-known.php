@@ -1,7 +1,6 @@
 <?php
 /**
- * Serves /.well-known/sdpp/<hash-stem>.txt and /.well-known/sdpp/<hash-stem>.pub
- * directly from WordPress with exact SDPP headers (text/plain + CORS).
+ * Serves /.well-known/sdpp/<hash-stem>.json directly from WordPress with CORS.
  */
 
 declare(strict_types=1);
@@ -20,8 +19,8 @@ final class SDPP_Well_Known {
 
     public static function register_rewrite_rules(): void {
         add_rewrite_rule(
-            '^\.well-known/sdpp/([a-z2-7]{4}(?:-[a-z2-7]{4}){4})\.(txt|pub)$',
-            'index.php?sdpp_stem=$matches[1]&sdpp_ext=$matches[2]',
+            '^\.well-known/sdpp/([a-z2-7]{4}(?:-[a-z2-7]{4}){4})\.json$',
+            'index.php?sdpp_stem=$matches[1]',
             'top'
         );
     }
@@ -32,7 +31,6 @@ final class SDPP_Well_Known {
      */
     public static function register_query_vars(array $vars): array {
         $vars[] = 'sdpp_stem';
-        $vars[] = 'sdpp_ext';
         return $vars;
     }
 
@@ -46,13 +44,13 @@ final class SDPP_Well_Known {
             return;
         }
         $tail = substr($path, strlen('/.well-known/sdpp/'));
-        if (!preg_match('/^([a-z2-7]{4}(?:-[a-z2-7]{4}){4})\.(txt|pub)$/D', $tail, $m)) {
+        if (!preg_match('/^([a-z2-7]{4}(?:-[a-z2-7]{4}){4})\.json$/D', $tail, $m)) {
             self::send_plain(404, "Not Found\n");
         }
-        self::serve($m[1], $m[2]);
+        self::serve($m[1]);
     }
 
-    private static function serve(string $stem, string $ext): void {
+    private static function serve(string $stem): void {
         $method = isset($_SERVER['REQUEST_METHOD']) ? strtoupper((string) $_SERVER['REQUEST_METHOD']) : 'GET';
         if ($method === 'OPTIONS') {
             self::send_headers(204, false);
@@ -66,7 +64,7 @@ final class SDPP_Well_Known {
         $settings = SDPP_Validator::get_settings();
         $selectors = is_array($settings['selectors']) ? $settings['selectors'] : [];
         $host = strtolower(preg_replace('/:\d+$/D', '', (string) ($_SERVER['HTTP_HOST'] ?? '')) ?? '');
-        $value = SdppPublication::body($selectors, $host, $stem, $ext);
+        $value = SdppPublication::body($selectors, $host, $stem);
         if ($host !== $settings['domain'] || $value === null) {
             self::send_plain(404, "Not Found\n", false);
         }
@@ -82,7 +80,7 @@ final class SDPP_Well_Known {
     private static function send_headers(int $status, bool $cacheable): void {
         if (!headers_sent()) {
             status_header($status);
-            header('Content-Type: text/plain; charset=utf-8');
+            header($status === 200 ? 'Content-Type: application/json' : 'Content-Type: text/plain; charset=utf-8');
             header('Access-Control-Allow-Origin: *');
             header('Access-Control-Allow-Methods: GET, HEAD, OPTIONS');
             header('Access-Control-Max-Age: 86400');

@@ -169,7 +169,7 @@ test('preflight failures never reach a resolver; malformed is not unsigned', asy
   expect(calls).toEqual([]);
 });
 
-test('the DoH wire protocol: authenticated TXT, or a proven unsigned delegation plus one publisher HTTPS line', async ({ page, browserName }) => {
+test('the DoH wire protocol: authenticated TXT, or a proven unsigned delegation plus one publisher JSON record', async ({ page, browserName }) => {
   test.setTimeout(120_000);
   const sample = wireFixture();
   const target = new URL(httpsKeyUrl('example.org', 'key1', parseKeyRecord(sample.txt)!.fingerprint));
@@ -195,15 +195,16 @@ test('the DoH wire protocol: authenticated TXT, or a proven unsigned delegation 
         const host = mode === 'redirect-www' ? 'www.example.org' : 'other.example';
         return route.fulfill({ status: 302, headers: { ...ACAO, Location: `https://${host}${target.pathname}` } });
       }
-      const body = mode === 'wrong-key' ? ref.https_body : mode === 'oversize' ? sample.body + 'x'.repeat(512)
+      const body = mode === 'wrong-key' ? ref.https_body : mode === 'oversize' ? sample.body + 'x'.repeat(4096)
         : mode === 'bare-cr' ? sample.body.trimEnd() + '\r'
+        : mode === 'missing-lf' ? sample.body.trimEnd() : mode === 'crlf' ? sample.body.trimEnd() + '\r\n'
         : mode === 'revoked-confirmed' ? REVOKED_TXT + '\n' : sample.body;
-      return route.fulfill({ status: mode === 'missing-https' ? 404 : 200,
-        contentType: mode === 'wrong-type' ? 'text/html' : 'text/plain', headers: ACAO, body });
+      return route.fulfill({ status: mode === 'missing-https' ? 404 : mode === 'partial' ? 206 : 200,
+        contentType: mode === 'wrong-type' ? 'text/plain' : 'application/json; charset=utf-8', headers: ACAO, body });
     }
     if (url.pathname === target.pathname) {
       requests.push(`redirected ${url.hostname}`);
-      return route.fulfill({ status: 200, contentType: 'text/plain', headers: ACAO, body: sample.body });
+      return route.fulfill({ status: 200, contentType: 'application/json', headers: ACAO, body: sample.body });
     }
     const query = dohQuery(url);
     if (!query || !['dns.google', 'cloudflare-dns.com', 'dns.quad9.net', 'doh.dns.sb'].includes(url.hostname) ||
@@ -292,6 +293,9 @@ test('the DoH wire protocol: authenticated TXT, or a proven unsigned delegation 
     ['optout-rsa-big-exp', 'Verified (DNS + HTTPS)', 1],
     ['optout-ed25519', 'Verified (DNS + HTTPS)', 1],
     ['bare-cr', 'Unable to verify', 1],
+    ['missing-lf', 'Unable to verify', 1],
+    ['crlf', 'Unable to verify', 1],
+    ['partial', 'Unable to verify', 1],
     ['stale', 'Unable to verify', 0],
     ['optout-bad-signature', 'Unable to verify', 0],
     ['optout-no-ad', 'Unable to verify', 0],

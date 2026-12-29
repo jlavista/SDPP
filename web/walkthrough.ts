@@ -1,6 +1,6 @@
 import {
   ALGORITHM_SPECS, algorithmLabel, DiscoveryError, httpsKeyUrl, httpsRecordLine, keyFileStem, keyRecordLine,
-  parseKeyRecord, publicKeyLine, utf8, verify, type Answer,
+  parseKeyRecord, utf8, verify, type Answer,
 } from './core';
 import { download, el, element } from './dom';
 import { exportPrivateKey, generateKey, publicKeyOf, type PrivateKey } from './keyfile';
@@ -54,7 +54,7 @@ function render() {
       : 'DNSSEC authenticates the TXT record. No website file or witness is required.')
     : (httpsFile ? 'Three independent resolvers agree. A witness saved the website record 31 days ago. Readers can compare it without visiting the website.'
       : dns ? 'TXT installed. Now serve the labeled record on the simulated website.'
-      : 'An unsigned answer can be spoofed. Install the TXT record, then publish the labeled .txt file over HTTPS for a witness to capture.');
+      : 'An unsigned answer can be spoofed. Install the TXT record, then publish the JSON file over HTTPS for a witness to capture.');
   button('create-document').hidden = !published();
   button('create-document').textContent = signed ? 'Return to authentication' : documentStarted ? 'Return to your document' : 'Create a document';
 
@@ -95,11 +95,9 @@ action('generate', async () => {
   const key = generateKey('mldsa87'), publicKey = publicKeyOf(key), line = keyRecordLine(key.algorithm, publicKey);
   const ph = parseKeyRecord(line)!.fingerprint;
   const stem = keyFileStem(ph), endpoint = httpsKeyUrl(domain, selector, ph);
-  const httpsLine = httpsRecordLine(domain, selector, line);
-  el('public-file').textContent = `${stem}.txt`;
-  el('pub-file').textContent = `${stem}.pub`;
-  download('public-file', `${stem}.txt`, utf8.encode(httpsLine + '\n'));
-  download('pub-file', `${stem}.pub`, utf8.encode(publicKeyLine(domain, selector, publicKey) + '\n'));
+  const httpsLine = httpsRecordLine(domain, selector, line, publicKey);
+  el('public-file').textContent = `${stem}.json`;
+  download('public-file', `${stem}.json`, utf8.encode(httpsLine + '\n'));
   download('private-file', `${selector}.pem`, utf8.encode(await exportPrivateKey(key, domain, selector)));
   el('txt-value').textContent = line;
   el('record-value').textContent = el('https-value').textContent = httpsLine;

@@ -43,14 +43,10 @@ class SdppSettingsForm extends SdppBaseForm {
         $active = (string) $this->plugin->getSetting($this->contextId, 'activeSelector');
         $selector = $active !== '' ? $active : 'journal1';
         $selectors = $this->plugin->getSetting($this->contextId, 'selectors');
-        $entry = (is_array($selectors) && isset($selectors[$selector]) && is_array($selectors[$selector]))
-            ? $selectors[$selector]
-            : ['txt' => '', 'pub' => ''];
 
         $this->setData('domain', $domain);
         $this->setData('activeSelector', $selector);
-        $this->setData('keyTxt', (string) ($entry['txt'] ?? ''));
-        $this->setData('keyPub', (string) ($entry['pub'] ?? ''));
+        $this->setData('keyJson', SdppPublication::jsonLine((array) $selectors, $domain, $selector));
         $this->setData('autoSign', (bool) $this->plugin->getSetting($this->contextId, 'autoSign'));
         $this->setData('timestamp', $this->plugin->getSetting($this->contextId, 'timestamp') !== false);
         $this->setData('showBadge', $this->plugin->getSetting($this->contextId, 'showBadge') !== false);
@@ -61,8 +57,7 @@ class SdppSettingsForm extends SdppBaseForm {
         $this->readUserVars([
             'domain',
             'activeSelector',
-            'keyTxt',
-            'keyPub',
+            'keyJson',
             'autoSign',
             'timestamp',
             'showBadge',
@@ -73,8 +68,7 @@ class SdppSettingsForm extends SdppBaseForm {
     public function validate($callHooks = true): bool {
         $domain = SdppValidator::normalizeDomain((string) $this->getData('domain'));
         $selector = trim((string) $this->getData('activeSelector'));
-        $txt = (string) $this->getData('keyTxt');
-        $pub = (string) $this->getData('keyPub');
+        $json = (string) $this->getData('keyJson');
 
         if (!SdppValidator::isValidDomain($domain)) {
             $this->addError('domain', 'Enter a valid journal domain (e.g. journal.example.org).');
@@ -86,13 +80,13 @@ class SdppSettingsForm extends SdppBaseForm {
             $selectors = (array) $this->plugin->getSetting($this->contextId, 'selectors');
             $this->before = [$this->plugin->getSetting($this->contextId, 'domain'),
                 $this->plugin->getSetting($this->contextId, 'activeSelector'), $selectors];
-            if ($txt !== '' || $pub !== '') {
-                $selectors = SdppPublication::merge($selectors, $domain, $selector, $txt, $pub);
+            if ($json !== '') {
+                $selectors = SdppPublication::merge($selectors, $domain, $selector, SdppPublication::formBody($json));
             }
             $this->plugin->domainEntries($domain, $this->contextId, $selectors);
             $this->validatedSelectors = $selectors;
         } catch (InvalidArgumentException $e) {
-            $this->addError('keyTxt', $e->getMessage());
+            $this->addError('keyJson', $e->getMessage());
             return false;
         }
         return parent::validate($callHooks);

@@ -42,63 +42,96 @@ function testPublications(): void {
     foreach ([substr($abc, 0, -2), substr($abc, 0, -3) . 'x==', base64_encode(str_repeat('a', 63)), base64_encode(str_repeat('a', 65))] as $invalid) {
         rejects(fn() => SdppPublication::stem($invalid), 'Rejects noncanonical or wrong-length ph');
     }
-    [$one, $two] = json_decode(file_get_contents(__DIR__ . '/../fixtures/sdpp-test-vectors-01.json'), true)['vectors'];
+    [$one, $two] = json_decode(file_get_contents(__DIR__ . '/../fixtures/sdpp-test-vectors-02.json'), true)['vectors'];
     $entries = [];
     foreach ([$one, $two] as $vector) {
         $d = $vector['domain'];
         $s = $vector['selector'];
-        $entries = SdppPublication::merge($entries, $d, $s, $vector['https_body'], $vector['pub_body']);
+        $entries = SdppPublication::merge($entries, $d, $s, $vector['https_body']);
         $stem = SdppPublication::stem($vector['key_fingerprint_base64']);
         assertTrue(SdppPublication::dns($entries, $d, $s) === $vector['dns_txt'], "$s DNS is unchanged");
-        foreach (['txt' => 'https', 'pub' => 'pub'] as $ext => $field) {
-            $download = SdppPublication::body($entries, $d, $stem, $ext);
-            assertTrue($download === $vector[$field . '_body'] && substr_count($download, "; d=$d; ") === 1 &&
-                substr_count($download, "; s=$s; ") === 1 && str_ends_with($download, "\n"), "$s.$ext exported bytes with one identity");
-            $file = SdppPublication::read($download, $ext);
-            foreach (["\r\n", "\r", "\n\n"] as $ending) {
-                rejects(fn() => SdppPublication::read(rtrim($download, "\n") . $ending, $ext), "Rejects non-LF or extra offline .$ext terminators");
-            }
-            assertTrue($file['d'] === $d && $file['s'] === $s && $file['ph'] === $vector['key_fingerprint_base64'] &&
-                'https://' . $file['d'] . '/.well-known/sdpp/' . SdppPublication::stem($file['ph']) . '.' . $ext === $vector[$field . '_url'],
-                "$s.$ext recovers original identity and URL from renamed contents alone");
-            assertTrue(SdppPublication::body($entries, "sub.$d", $stem, $ext) === null &&
-                SdppPublication::body($entries, $d, $s, $ext) === null, 'Cannot reuse records on another domain or selector path');
-            foreach (["d=$d; ", "s=$s; "] as $tag) {
-                foreach (['', $tag . $tag, $tag[0] . '=; '] as $bad) {
-                    rejects(fn() => SdppPublication::read(str_replace($tag, $bad, $download), $ext, $d, $s), "Rejects missing, empty or duplicate {$tag[0]} on .$ext");
-                }
+        $download = SdppPublication::body($entries, $d, $stem);
+        assertTrue($download === $vector['https_body'], "$s.json exact exported bytes");
+        $file = SdppPublication::read($download);
+        foreach (['', "\r\n", "\r", "\n\n"] as $ending) {
+            rejects(fn() => SdppPublication::read(rtrim($download, "\n") . $ending), 'Rejects non-LF or extra JSON terminators');
+        }
+        assertTrue($file['d'] === $d && $file['s'] === $s && $file['ph'] === $vector['key_fingerprint_base64'] &&
+            'https://' . $file['d'] . '/.well-known/sdpp/' . SdppPublication::stem($file['ph']) . '.json' === $vector['https_url'],
+            "$s.json recovers original identity and URL from renamed contents alone");
+        assertTrue(SdppPublication::body($entries, "sub.$d", $stem) === null &&
+            SdppPublication::body($entries, $d, $s) === null, 'Cannot reuse records on another domain or selector path');
+        foreach (['d' => $d, 's' => $s] as $tag => $value) {
+            $field = "\"$tag\":\"$value\",";
+            foreach (['', $field . $field, "\"$tag\":\"\","] as $bad) {
+                rejects(fn() => SdppPublication::read(str_replace($field, $bad, $download), $d, $s), "Rejects missing, empty or duplicate $tag on JSON");
             }
         }
     }
-    $line = rtrim($one['https_body'], "\n");
+    $body = $one['https_body'];
     $ph = $one['key_fingerprint_base64'];
     $digest = base64_decode($ph);
     $digest[12] = chr(ord($digest[12]) ^ 8);
     $collision = base64_encode($digest);
     assertTrue(SdppPublication::stem($collision) === SdppPublication::stem($ph), 'Bit 101 does not change the filename');
-    $mismatch = str_replace($ph, $collision, $line);
-    rejects(fn() => SdppPublication::merge([], 'example.org', 'key1', $mismatch, $one['pub_body']), 'Rejects wrong full hash even at the same filename');
-    foreach ([$line, $mismatch] as $conflict) {
-        rejects(fn() => SdppPublication::merge($entries, 'example.org', 'other', str_replace('key1', 'other', $conflict), ''), 'Rejects another selector at the same URL');
+    $mismatch = str_replace($ph, $collision, $body);
+    rejects(fn() => SdppPublication::merge([], 'example.org', 'key1', $mismatch), 'Rejects wrong full hash even at the same filename');
+    foreach ([$body, $mismatch] as $conflict) {
+        rejects(fn() => SdppPublication::merge($entries, 'example.org', 'other', str_replace('"key1"', '"other"', $conflict)), 'Rejects another selector at the same URL');
     }
     $digest[12] = chr(ord($digest[12]) ^ 16);
     assertTrue(SdppPublication::stem(base64_encode($digest)) !== SdppPublication::stem($ph), 'Bit 100 changes the filename');
     foreach (['example.org.', 'https://example.org', '*.example.org', 'example.org:443', 'example..org', 'example.org/a', 'example.123'] as $bad) {
-        rejects(fn() => SdppPublication::read(str_replace('example.org', $bad, $line), 'txt'), 'Rejects invalid file domain ' . $bad);
+        rejects(fn() => SdppPublication::read(str_replace('example.org', $bad, $body)), 'Rejects invalid file domain ' . $bad);
     }
-    rejects(fn() => SdppPublication::merge([], 'example.org', 'key1', $one['dns_txt'], ''), 'No DNS fallback for files');
-    rejects(fn() => SdppPublication::merge([], 'example.org', 'key1', $line, $one['public_key_base64']), 'No raw public-key fallback');
-    rejects(fn() => SdppPublication::merge([], 'example.org', 'key1', $line, str_replace('mldsa87', 'mldsa65', $one['pub_body'])), 'Rejects inconsistent algorithm and key size');
-    rejects(fn() => SdppPublication::read($line, 'txt', 'example.org', 'wrong'), 'Rejects unexpected selector');
-    rejects(fn() => SdppPublication::read($line, 'txt', 'sub.example.org', 'key1'), 'Rejects parent domain');
-    $retired = SdppPublication::merge($entries, 'example.org', 'key1', $line . '; na=100', '');
-    $tombstone = str_replace($ph, '', $line);
-    $revoked = SdppPublication::merge($retired, 'example.org', 'key1', $tombstone, '');
+    foreach ([$one['dns_txt'], $one['public_key_base64'], "\xef\xbb\xbf" . $body, ' ' . $body,
+              str_replace('/', '\/', $body), str_replace('{', '{"$sdpp":1,', $body),
+              str_replace('mldsa87', 'mldsa65', $body), str_replace('mldsa87', 'other', $body),
+              str_replace('"p":', '"p":"","p":', $body), str_replace($ph, '', $body)] as $bad) {
+        rejects(fn() => SdppPublication::merge([], 'example.org', 'key1', $bad), 'Only canonical JSON with the correct key is publishable');
+    }
+    $cutoff = static fn(string $na) => str_replace('}', ',"na":' . $na . '}', $body);
+    foreach (['00', '-1', '1.1', '1e5', '"1"', '253402300800'] as $na) {
+        rejects(fn() => SdppPublication::read($cutoff($na)), "Rejects invalid retirement $na");
+    }
+    rejects(fn() => SdppPublication::read($body, 'example.org', 'wrong'), 'Rejects unexpected selector');
+    rejects(fn() => SdppPublication::read($body, 'sub.example.org', 'key1'), 'Rejects parent domain');
+    $retired = SdppPublication::merge($entries, 'example.org', 'key1', $cutoff('100'));
+    rejects(fn() => SdppPublication::merge($retired, 'example.org', 'key1', $cutoff('101')), 'Cannot move a cutoff');
+    $tombstone = '{"v":"SDPP1","d":"example.org","s":"key1","a":"mldsa87","ph":""}' . "\n";
+    rejects(fn() => SdppPublication::read(str_replace('}', ',"na":1}', $tombstone)), 'No retirement on tombstone');
+    $revoked = SdppPublication::merge($retired, 'example.org', 'key1', $tombstone);
     $stem = SdppPublication::stem($ph);
-    assertTrue(SdppPublication::body($revoked, 'example.org', $stem, 'txt') === "$tombstone\n" &&
-        SdppPublication::body($revoked, 'example.org', $stem, 'pub') === null && $revoked['key2'] === $entries['key2'], 'Tombstone keeps the same URL without a .pub, leaves the other record intact');
-    rejects(fn() => SdppPublication::merge($revoked, 'example.org', 'key1', $line, ''), 'Cannot reuse a revoked selector');
-    rejects(fn() => SdppPublication::merge([], 'example.org', 'key1', $tombstone, ''), 'Cannot guess a tombstone filename');
+    assertTrue(SdppPublication::body($revoked, 'example.org', $stem) === $tombstone &&
+        $revoked['key2'] === $entries['key2'], 'Tombstone keeps the same URL and leaves the other record intact');
+    rejects(fn() => SdppPublication::merge($revoked, 'example.org', 'key1', $body), 'Cannot reuse a revoked selector');
+    rejects(fn() => SdppPublication::merge([], 'example.org', 'key1', $tombstone), 'Cannot guess a tombstone filename');
+
+    $prefix = 'v=SDPP1; d=example.org; s=key1; a=mldsa87; ';
+    $legacy = ['key1' => ['d' => 'example.org', 's' => 'key1', 'ph' => $ph, 'txt' => $prefix . "ph=$ph", 'pub' => '']];
+    assertTrue(SdppPublication::dns($legacy, 'example.org', 'key1') === $one['dns_txt'] &&
+        SdppPublication::body($legacy, 'example.org', $stem) === null, 'Missing public key preserves DNS without inventing JSON');
+    unset($legacy['key1']['pub']);
+    assertTrue(SdppPublication::dns($legacy, 'example.org', 'key1') === $one['dns_txt'] &&
+        SdppPublication::jsonLine($legacy, 'example.org', 'key1') === '', 'Legacy selector without a key field stays reserved');
+    rejects(fn() => SdppPublication::merge($legacy, 'example.org', 'other', str_replace('"key1"', '"other"', $body)), 'Legacy selector still reserves its path');
+    rejects(fn() => SdppPublication::merge($legacy, 'example.org', 'key1', str_replace('"key2"', '"key1"', $two['https_body'])), 'Cannot replace legacy key');
+    $upgraded = SdppPublication::merge($legacy, 'example.org', 'key1', $body);
+    assertTrue(SdppPublication::body($upgraded, 'example.org', $stem) === $body, 'Upgrade with matching key material');
+    $legacy['key1']['txt'] .= '; na=100';
+    $mixed = SdppPublication::merge($legacy, 'example.org', 'key2', $two['https_body']);
+    assertTrue($mixed['key1'] === $legacy['key1'] && SdppPublication::body($mixed, 'example.org', $stem) === null,
+        'Publishing a new key does not erase or invent legacy records');
+    $legacy['key1']['pub'] = $prefix . 'p=' . $one['public_key_base64'];
+    assertTrue(SdppPublication::body($legacy, 'example.org', $stem) === $cutoff('100'), 'Legacy public key upgrades with cutoff and unescaped Base64');
+    rejects(fn() => SdppPublication::merge($legacy, 'example.org', 'key1', $body), 'Upgrade cannot remove cutoff');
+    $legacy['key1']['pub'] = $prefix . 'p=' . $two['public_key_base64'];
+    rejects(fn() => SdppPublication::index($legacy, 'example.org'), 'Legacy key must match');
+    $legacy['key1']['pub'] = '';
+    $legacy['key1']['txt'] = $prefix . 'ph=';
+    assertTrue(SdppPublication::body($legacy, 'example.org', $stem) === $tombstone, 'Legacy revocation retains original stem');
+    $legacy['key1']['ph'] = $collision;
+    rejects(fn() => SdppPublication::merge($legacy, 'example.org', 'other', str_replace('"key1"', '"other"', $body)), 'Different full digest cannot share a tombstone URL');
 }
 
 testPublications();

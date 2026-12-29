@@ -1,4 +1,4 @@
-// SDPP version 1 core (draft-lavista-sdpp-05): record grammar, limits, ML-DSA signatures, key records and the
+// SDPP version 1 core (draft-lavista-sdpp-06): record grammar, limits, ML-DSA signatures, key records and the
 // verification procedure. Shared by the browser pages and the Node.js library (libraries/node).
 import { sha512 } from '@noble/hashes/sha2.js';
 import { ml_dsa65, ml_dsa87 } from '@noble/post-quantum/ml-dsa.js';
@@ -65,9 +65,8 @@ export const MAX_RECORDS = 16;
 export const MAX_SDPP = 1048576;
 export const MAX_SOURCE = 2048;
 export const MAX_LOOKUPS = 16;
-/** The publisher HTTPS key file: one key record line plus at most one LF or CRLF. */
-export const MAX_HTTPS_LINE = 512;
-export const MAX_PUB_FILE = 4096;
+/** The complete publisher JSON, including its mandatory terminal LF. */
+export const MAX_HTTPS_LINE = 4096;
 
 // --- Errors and encodings --------------------------------------------------------------------------------------
 
@@ -382,15 +381,6 @@ export function keyCandidate(txt: readonly string[]): KeyRecord {
   return record;
 }
 
-/** Whether a publisher HTTPS body is exactly the expected labeled line with optional LF or CRLF. */
-export function httpsLineMatches(body: Uint8Array, line: string): boolean {
-  if (body.length > MAX_HTTPS_LINE) return false;
-  let text = octets(body);
-  if (text.endsWith('\r\n')) text = text.slice(0, -2);
-  else if (text.endsWith('\n')) text = text.slice(0, -1);
-  return text === line;
-}
-
 // --- Publisher HTTPS locations ----------------------------------------------------------------------------------
 
 /** First 100 bits of the already-computed SHA-512 digest, not of its Base64 encoding. */
@@ -408,52 +398,65 @@ export function keyFileStem(ph: string): string {
   return stem;
 }
 
-function publicationUrl(domain: string, selector: string, ph: string, extension: 'txt' | 'pub') {
+export function httpsKeyUrl(domain: string, selector: string, ph: string) {
   owner(domain, selector);
-  return `https://${domain}/.well-known/sdpp/${keyFileStem(ph)}.${extension}`;
+  return `https://${domain}/.well-known/sdpp/${keyFileStem(ph)}.json`;
 }
 
-export const httpsKeyUrl = (domain: string, selector: string, ph: string) => publicationUrl(domain, selector, ph, 'txt');
-export const publicKeyUrl = (domain: string, selector: string, ph: string) => publicationUrl(domain, selector, ph, 'pub');
-
-export function httpsRecordLine(domain: string, selector: string, dnsLine: string): string {
+export function httpsRecordLine(domain: string, selector: string, dnsLine: string, publicKey?: Uint8Array): string {
   owner(domain, selector);
-  if (!parseKeyRecord(dnsLine)) throw new FormatError('Malformed DNS key record');
-  return `v=SDPP1; d=${domain}; s=${selector}; ${dnsLine.slice('v=SDPP1; '.length)}`;
+  const key = parseKeyRecord(dnsLine);
+  if (!key) throw new FormatError('Malformed DNS key record');
+  const prefix = `{"v":"SDPP1","d":"${domain}","s":"${selector}","a":"${key.algorithm}"`;
+  if (key.revoked) {
+    if (publicKey !== undefined) throw new FormatError('A revocation cannot contain a public key');
+    return `${prefix},"ph":""}`;
+  }
+  if (!(publicKey instanceof Uint8Array) || publicKeyAlgorithm(publicKey) !== key.algorithm) {
+    throw new FormatError('Expected the matching ML-DSA public key');
+  }
+  if (fingerprint(publicKey) !== key.fingerprint) throw new FormatError('Public key hash mismatch');
+  const cutoff = key.notAfter === null ? '' : `,"na":${key.notAfter}`;
+  return `${prefix},"p":"${base64(publicKey)}","ph":"${key.fingerprint}"${cutoff}}`;
 }
 
-export function publicKeyLine(domain: string, selector: string, publicKey: Uint8Array): string {
-  owner(domain, selector);
-  const algorithm = publicKeyAlgorithm(publicKey);
-  if (!algorithm) throw new FormatError('Wrong public key length');
-  return `v=SDPP1; d=${domain}; s=${selector}; a=${algorithm}; p=${base64(publicKey)}`;
-}
-
-const publicFilePattern = /^v=SDPP1; d=([^; ]+); s=([^; ]+); a=([a-z][a-z0-9-]{0,31}); (ph|p)=(.*)$/;
+// Exact ASCII grammar: parsing as ordinary JSON would lose duplicate members, escapes and number spelling.
+const publicFilePattern = /^\{"v":"SDPP1","d":"([a-z0-9.-]+)","s":"([a-z0-9-]+)","a":"([a-z][a-z0-9-]{0,31})",(?:"ph":""|"p":"([A-Za-z0-9+/]+={0,2})","ph":"([A-Za-z0-9+/]{86}==)"(?:,"na":(0|[1-9][0-9]{0,11}))?)\}$/;
 
 export function parseHttpsRecord(line: string) {
-  if (line.length > MAX_HTTPS_LINE) return;
+  if (typeof line !== 'string' || line.length >= MAX_HTTPS_LINE) return;
   const fields = publicFilePattern.exec(line);
-  if (!fields || fields[4] !== 'ph') return;
-  const [, domain, selector, algorithm, , value] = fields;
-  const dns = parseKeyRecord(`v=SDPP1; a=${algorithm}; ph=${value}`);
+  if (!fields) return;
+  const [, domain, selector, algorithm, encoded, ph = '', cutoff] = fields;
+  const dns = parseKeyRecord(`v=SDPP1; a=${algorithm}; ph=${ph}${cutoff === undefined ? '' : `; na=${cutoff}`}`);
   if (!dns) return;
-  try { owner(domain, selector); } catch (error) {
+  let publicKey: Uint8Array | undefined;
+  try {
+    owner(domain, selector);
+    if (!dns.revoked) {
+      publicKey = from64(encoded);
+      const spec = algorithmSpec(algorithm);
+      // Retain well-formed unknown algorithms for conflict detection, never for authorization.
+      if (!publicKey.length || (spec && spec.publicKeyLength !== publicKey.length) || fingerprint(publicKey) !== ph) return;
+    }
+  } catch (error) {
     if (error instanceof FormatError) return;
     throw error;
   }
-  return { ...dns, domain, selector, line };
+  return { ...dns, domain, selector, line, dnsLine: dns.line, publicKey };
 }
 
+export function parseHttpsBody(body: string) {
+  if (body.length <= MAX_HTTPS_LINE && body.endsWith('\n')) return parseHttpsRecord(body.slice(0, -1));
+}
+
+/** Active, supported records only, for preparing a publication from pasted JSON. */
 export function parsePublicKeyLine(line: string) {
-  const fields = line.length <= MAX_PUB_FILE && publicFilePattern.exec(line);
-  if (!fields || fields[4] !== 'p') throw new FormatError('Malformed public key file');
-  const [, domain, selector, algorithm, , encoded] = fields;
-  owner(domain, selector);
-  const publicKey = from64(encoded);
-  const spec = algorithmSpec(algorithm);
-  if (!spec || spec.publicKeyLength !== publicKey.length) throw new FormatError('Wrong public key algorithm or length');
-  return { domain, selector, algorithm: spec.name, publicKey, fingerprint: fingerprint(publicKey) };
+  const record = parseHttpsRecord(line);
+  if (!record?.publicKey) throw new FormatError('Malformed public key file or revocation');
+  const spec = algorithmSpec(record.algorithm);
+  if (!spec) throw new FormatError('Unsupported public key algorithm');
+  return { ...record, algorithm: spec.name, publicKey: record.publicKey };
 }
 
 export interface PublicFileContext {
@@ -467,7 +470,7 @@ export interface PublicFileContext {
 
 export type Publication = Omit<PublicFileContext, 'filename'> & { notAfter?: number | null };
 
-/** Check both filename ownership and selector lifetime before allocating either extension. */
+/** Check both filename ownership and selector lifetime before allocating a publication. */
 export class PublicationIndex {
   private readonly slots = new Map<string, string>();
   private readonly owners = new Map<string, string>();
@@ -499,24 +502,21 @@ export class PublicationIndex {
 /** Compare a direct HTTPS body with an independently derived identity; never infer the owner from the response. */
 export function httpsRecordProblem(body: Uint8Array, domain: string, selector: string, key: KeyRecord): string | undefined {
   if (body.length > MAX_HTTPS_LINE) return 'Malformed public record';
-  if (httpsLineMatches(body, httpsRecordLine(domain, selector, key.line))) return;
-  const record = parseHttpsRecord(octets(body).replace(/\r?\n$/, ''));
+  const record = parseHttpsBody(octets(body));
   if (!record) return 'Malformed public record';
   if (record.domain !== domain) return 'Domain mismatch';
   if (record.selector !== selector) return 'Selector mismatch';
-  if (record.algorithm !== key.algorithm) return 'Algorithm mismatch';
+  if (record.algorithm !== key.algorithm || !algorithmSpec(record.algorithm)) return 'Algorithm mismatch';
   if (record.fingerprint !== key.fingerprint) return 'Key hash mismatch';
-  return 'Retirement mismatch';
+  if (record.notAfter !== key.notAfter) return 'Retirement mismatch';
 }
 
 /** Structural inspection only. A file cannot authorize its own declared identity. */
 export function inspectPublicFile(bytes: Uint8Array, expected?: PublicFileContext) {
-  if (bytes.length > MAX_PUB_FILE) throw new FormatError('Oversized public file');
-  const line = octets(bytes).replace(/\n$/, '');
-  const record = bytes.length <= MAX_HTTPS_LINE ? parseHttpsRecord(line) : undefined;
-  const file = record ?? parsePublicKeyLine(line);
+  if (bytes.length > MAX_HTTPS_LINE) throw new FormatError('Oversized public file');
+  const file = parseHttpsBody(octets(bytes));
+  if (!file) throw new FormatError('Malformed public record');
   const { domain, selector, algorithm, fingerprint: ph } = file;
-  const extension = record ? 'txt' : 'pub';
   if (expected) {
     owner(expected.domain, expected.selector);
     keyFileStem(expected.fingerprint);
@@ -525,7 +525,7 @@ export function inspectPublicFile(bytes: Uint8Array, expected?: PublicFileContex
     if (algorithm !== expected.algorithm) throw new FormatError('Public file algorithm mismatch');
     if (ph !== expected.fingerprint) throw new FormatError('Public file key hash mismatch');
   }
-  const filename = ph ? `${keyFileStem(ph)}.${extension}` : null;
+  const filename = ph ? `${keyFileStem(ph)}.json` : null;
   if (expected?.filename !== undefined && expected.filename !== filename) throw new FormatError('Public filename mismatch');
   return { ...file, filename, url: filename ? `https://${domain}/.well-known/sdpp/${filename}` : null,
     authorized: false as const };
@@ -660,7 +660,7 @@ export interface Result extends Partial<Assessment> {
 export interface Report { binding: string; records: Result[]; keyLookups: number; httpsLookups: number }
 export interface Answer { txt: readonly string[]; state: DnssecState; resolvers?: readonly string[]; problem?: string }
 export type Resolver = (name: string) => Promise<Answer>;
-/** Fetch the publisher's labeled text record using the full expected fingerprint. */
+/** Fetch the publisher's canonical JSON record using the full expected fingerprint. */
 export type Confirm = (domain: string, selector: string, ph: string) => Promise<Uint8Array>;
 
 export interface VerifyOptions {
@@ -1380,7 +1380,7 @@ export async function verify(content: Uint8Array, payload: Uint8Array | undefine
           path = 'dns+https';
           await confirmKey(name, domain, selector, key, options.confirm);
           liveStatus = 'Verified (DNS + HTTPS)';
-          liveReason = 'Three resolvers agree and the labeled HTTPS record matches the signing identity and DNS';
+          liveReason = 'Three resolvers agree and the HTTPS JSON record matches the signing identity and DNS';
         } else {
           path = 'dns';
           publisherConsentRequired = true;

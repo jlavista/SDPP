@@ -90,7 +90,7 @@ class EvidenceTest {
         assertEquals(https + "\n", Sdpp.httpsKeyFile(pk, DOMAIN, SELECTOR, null));
         for (long na : new long[]{0, 1795284061L, 253402300799L}) {
             assertEquals(DNS_TXT + "; na=" + na, Sdpp.dnsTxtRecord(pk, na));
-            assertEquals(https + "; na=" + na + "\n", Sdpp.httpsKeyFile(pk, DOMAIN, SELECTOR, na));
+            assertEquals(https.replace("}", ",\"na\":" + na + "}\n"), Sdpp.httpsKeyFile(pk, DOMAIN, SELECTOR, na));
             assertEquals((Long) na, Core.keyRecord(List.of(Sdpp.dnsTxtRecord(pk, na))).notAfter());
         }
         for (long na : new long[]{-1, 253402300800L, Long.MAX_VALUE}) {

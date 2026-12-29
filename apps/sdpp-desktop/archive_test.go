@@ -1,6 +1,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"context"
 	"fmt"
 	"io"
@@ -39,10 +40,10 @@ func TestSaveSelectorAndRememberCapture(t *testing.T) {
 	z := newZone("insecure")
 	key := newKey(t, "mldsa87")
 	line := keyLine(t, key)
-	txtPath, _, txtURL, _, website := testPublication(t, key)
+	txtPath, txtURL, website := testPublication(t, key)
 	ph := strings.Split(line, "; ph=")[1]
 	z.publish(t, "example.org", "key1", line)
-	fakeCheck(t, z, publisher{txtPath: website + "\n"})
+	fakeCheck(t, z, publisher{txtPath: website})
 	save := []string{"witness", "save", "--witness", "ia", "--domain", "example.org", "--selector", "key1", "--json"}
 	var result witnessResult
 	if code, err := runJSON(t, &result, save...); code != 1 || err != "" || result.Saves[0].Link != wayback+"/save/"+txtURL {
@@ -73,10 +74,20 @@ func TestSaveSelectorAndRememberCapture(t *testing.T) {
 			}
 			return publishResponse(200, captureStatus(job, target, timestamp))
 		default:
-			if auth != "" || r.Method != "GET" || r.URL.String() != wayback+"/web/"+timestamp+"id_/"+target {
+			if auth != "" || r.Header.Get("Accept-Encoding") != "identity" || r.Method != "GET" || r.URL.String() != wayback+"/web/"+timestamp+"id_/"+target {
 				t.Fatalf("unexpected replay: %s %s", r.Method, r.URL)
 			}
-			return publishResponse(200, website+"\n")
+			var buf strings.Builder
+			zip := gzip.NewWriter(&buf)
+			if _, err := io.WriteString(zip, website); err != nil {
+				t.Fatal(err)
+			}
+			if err := zip.Close(); err != nil {
+				t.Fatal(err)
+			}
+			resp, err := publishResponse(200, buf.String())
+			resp.Header.Set("Content-Encoding", "gzip")
+			return resp, err
 		}
 	})
 	code, errs := runJSON(t, &result, append(save, "--confirm")...)
@@ -90,9 +101,10 @@ func TestSaveSelectorAndRememberCapture(t *testing.T) {
 
 func TestArchiveUnconfirmed(t *testing.T) {
 	publishFixture(t)
-	txtPath, _, txtURL, _, website := testPublication(t, newKey(t, "mldsa87"))
-	ph := strings.Split(website, "; ph=")[1]
-	file := &fileFinding{URL: txtURL, OK: true, body: []byte(website + "\n")}
+	key := newKey(t, "mldsa87")
+	txtPath, txtURL, website := testPublication(t, key)
+	ph := strings.Split(keyLine(t, key), "; ph=")[1]
+	file := &fileFinding{URL: txtURL, OK: true, body: []byte(website)}
 	for _, tc := range []struct {
 		name   string
 		status int
@@ -107,6 +119,9 @@ func TestArchiveUnconfirmed(t *testing.T) {
 		{"wrong URL", 200, captureStatus("job-1", "https://other.example.org/", captureTime)},
 		{"bad timestamp", 200, captureStatus("job-1", txtURL, "20265599000000")},
 		{"stale bytes", 200, captureStatus("job-1", txtURL, captureTime)},
+		{"missing LF", 200, captureStatus("job-1", txtURL, captureTime)},
+		{"wrong time", 200, captureStatus("job-1", txtURL, captureTime)},
+		{"unexpected encoding", 200, captureStatus("job-1", txtURL, captureTime)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			publishClient.Transport = roundTrip(func(r *http.Request) (*http.Response, error) {
@@ -116,10 +131,20 @@ func TestArchiveUnconfirmed(t *testing.T) {
 				case "/save/status/job-1":
 					return publishResponse(tc.status, tc.body)
 				default:
-					if tc.name != "stale bytes" {
+					resp, err := publishResponse(200, website)
+					switch tc.name {
+					case "stale bytes":
+						return publishResponse(200, "stale")
+					case "missing LF":
+						return publishResponse(200, strings.TrimSuffix(website, "\n"))
+					case "wrong time":
+						resp.Header.Set("Memento-Datetime", "Sun, 06 Nov 1994 08:49:37 GMT")
+					case "unexpected encoding":
+						resp.Header.Set("Content-Encoding", "gzip")
+					default:
 						t.Fatalf("unexpected request %s", r.URL)
 					}
-					return publishResponse(200, "stale")
+					return resp, err
 				}
 			})
 			a := saveWitness(t.Context(), file, "ia", witnessRequest{Confirm: true})

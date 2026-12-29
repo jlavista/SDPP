@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cloudflare-dns.com/dns-query https://dns.google/dns-query https://dns.quad9.net/dns-query https://doh.dns.sb/dns-query https://sdpp-witness.ialavista.workers.dev/v1/witnesses https://*:443/.well-known/sdpp/; base-uri 'none'; form-action 'none'; object-src 'none'">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self' https://cloudflare-dns.com/dns-query https://dns.google/dns-query https://dns.quad9.net/dns-query https://doh.dns.sb/dns-query https://sdpp-witness.ialavista.workers.dev/v2/witnesses https://*:443/.well-known/sdpp/; base-uri 'none'; form-action 'none'; object-src 'none'">
   <meta name="referrer" content="no-referrer">
   <meta name="description" content="Set up SDPP with DNSSEC or unsigned DNS. Create a signing key, publish and check DNS, and confirm the witness capture required for unsigned DNS.">
   <title>Domain Setup Wizard | Simple Domain Provenance Protocol</title>
@@ -33,7 +33,7 @@
           <li><button type="button" class="wizard-step-btn" id="step-nav-1" data-step="1" aria-current="step"><span class="wizard-num" aria-hidden="true">1</span><span>Create key</span></button></li>
           <li><button type="button" class="wizard-step-btn" id="step-nav-2" data-step="2" disabled><span class="wizard-num" aria-hidden="true">2</span><span>Update DNS</span></button></li>
           <li><button type="button" class="wizard-step-btn" id="step-nav-3" data-step="3" disabled><span class="wizard-num" aria-hidden="true">3</span><span>Check DNS</span></button></li>
-          <li><button type="button" class="wizard-step-btn" id="step-nav-4" data-step="4" disabled><span class="wizard-num" aria-hidden="true">4</span><span>Website files</span></button></li>
+          <li><button type="button" class="wizard-step-btn" id="step-nav-4" data-step="4" disabled><span class="wizard-num" aria-hidden="true">4</span><span>Website record</span></button></li>
         </ol>
       </nav>
 
@@ -87,7 +87,7 @@
         </form>
 
         <details class="wizard-disclosure" id="w1-existing-box">
-          <summary>Already have a key? Use an existing .pem or .pub file</summary>
+          <summary>Already have a key? Use an existing .pem or JSON record</summary>
           <div class="wizard-disclosure-body">
             <p class="hint">Load your private key to skip straight to DNS setup: the file already names its domain and selector.</p>
             <label for="w-existing-pem">Existing private key (<code>.pem</code>)</label>
@@ -99,8 +99,8 @@
                 <button id="w-existing-unlock" type="button">Unlock key</button>
               </div>
             </div>
-            <label for="w-existing-pub" class="field-gap">Or enter your domain and key name above and paste the full <code>.pub</code> record</label>
-            <textarea id="w-existing-pub" rows="2" placeholder="v=SDPP1; d=example.org; s=press1; a=mldsa87; p=…" autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
+            <label for="w-existing-pub" class="field-gap">Or enter your domain and key name above and paste the full public JSON record</label>
+            <textarea id="w-existing-pub" rows="2" placeholder='{"v":"SDPP1","d":"example.org","s":"press1","a":"mldsa87","p":"…","ph":"…"}' autocomplete="off" autocapitalize="none" spellcheck="false"></textarea>
             <p class="hint">The domain and selector in the file must match your entries. A public file alone cannot prove domain authorization or key ownership.</p>
             <div class="actions">
               <button id="w-existing-use-pub" type="button">Use pasted public key</button>
@@ -210,24 +210,24 @@
 
         <div class="wizard-nav">
           <button id="w3-back" type="button">Back to DNS values</button>
-          <button id="w3-next" class="primary" type="button">Next: Website files</button>
+          <button id="w3-next" class="primary" type="button">Next: Website record</button>
         </div>
       </section>
 
-      <!-- Step 4: Website files & final check -->
+      <!-- Step 4: Website record & final check -->
       <section class="verify-card wizard-panel" id="wizard-step-4" aria-labelledby="w4-title" hidden>
         <h2 id="w4-title" tabindex="-1">4. Finish publishing and check your setup</h2>
         <p class="description" id="w4-intro"></p>
         <p class="hint">Both filenames use the first 100 bits of the key fingerprint, not the DNS selector. Check both paths before uploading. Never overwrite a file for another selector or a different full fingerprint, even if the name matches.</p>
-        <p class="hint">Using WordPress, Cloudflare, Drupal, or OJS? <a href="./integrations.html">Use a platform integration</a> to serve the public files.</p>
+        <p class="hint">Using WordPress, Cloudflare, Drupal, or OJS? <a href="./integrations.html">Use a platform integration</a> to serve the JSON file.</p>
 
         <div id="w4-dnssec-note" class="wizard-info-banner" hidden>
           <strong>Good news: your domain uses DNSSEC.</strong>
-          <p>Verifiers already trust your DNS record directly, so website files are optional. You can still upload <code id="w4-dnssec-pub"></code> below if you want audit tools to find your public key, or jump straight to the final check.</p>
+          <p>DNSSEC authenticates your DNS record. The website record is optional. You can jump straight to the final check.</p>
         </div>
 
         <div class="code-box" aria-label="Website folder structure">
-          <div class="code-head"><strong>Where the files go on your website</strong></div>
+          <div class="code-head"><strong>Where the file goes on your website</strong></div>
           <pre id="w4-tree"></pre>
         </div>
 
@@ -235,29 +235,15 @@
           <article class="wizard-file-card">
             <div class="wizard-file-head">
               <div>
-                <strong id="w4-txt-name">Key record (.txt)</strong>
-                <span class="wizard-pill" id="w4-txt-badge">Required for unsigned DNS</span>
+                <strong id="w4-json-name">Key record (.json)</strong>
+                <span class="wizard-pill" id="w4-json-badge">Required for unsigned DNS</span>
               </div>
               <div class="actions">
-                <a id="w-dl-txt" class="button primary" href="#top" download>Download .txt</a>
-                <button type="button" class="copy-btn" id="w4-copy-txt">Copy contents</button>
+                <a id="w-dl-json" class="button primary" href="#top" download>Download .json</a>
+                <button type="button" class="copy-btn" id="w4-copy-json">Copy contents</button>
               </div>
             </div>
-            <p class="hint">Upload so it opens at <code id="w4-txt-url"></code></p>
-          </article>
-
-          <article class="wizard-file-card">
-            <div class="wizard-file-head">
-              <div>
-                <strong id="w4-pub-name">Public key (.pub)</strong>
-                <span class="wizard-pill wizard-pill-muted">Optional audit file</span>
-              </div>
-              <div class="actions">
-                <a id="w-dl-pub" class="button" href="#top" download>Download .pub</a>
-                <button type="button" class="copy-btn" id="w4-copy-pub">Copy contents</button>
-              </div>
-            </div>
-            <p class="hint">Upload so it opens at <code id="w4-pub-url"></code></p>
+            <p class="hint">Upload unchanged to <code id="w4-json-url"></code>. Never overwrite another selector or key.</p>
           </article>
         </div>
 
@@ -282,12 +268,12 @@
         <div class="wizard-final-box">
           <div id="w4-unsigned">
             <h3>Confirm a witness copy</h3>
-            <p>For unsigned DNS, serve the downloaded .txt file as <code>text/plain</code>. It adds the domain and selector to the DNS value. Return HTTP 200 with no redirects and at most one final LF.</p>
+            <p>Serve the downloaded JSON as <code>application/json</code>. It includes the public key, domain, selector and DNS fields. Return HTTP 200 with no redirects and exactly one final LF; do not reformat it.</p>
             <p>Request a capture with the CLI or <a href="./publishers.html#witnesses" target="_blank" rel="noopener">save the record manually</a>. Confirm a matching replay before signing. A new capture is sufficient; readers see a new-key warning until it is 30 days old. This wizard never submits a URL for saving.</p>
             <div class="code-box"><pre><code id="w4-witness-command"></code></pre></div>
           </div>
           <h3>Verify your live setup</h3>
-          <p class="hint">This contacts your site to inspect the optional .pub file and, for unsigned DNS, the .txt file. File verification does not contact your website by default.</p>
+          <p class="hint">For unsigned DNS this contacts your site to check the JSON record. File verification does not contact your website by default.</p>
           <label class="check-row"><input type="checkbox" id="w4-witnesses" checked autocomplete="off"><span>Check the public record if three resolvers agree on my unsigned DNS record. The SDPP relay sees my IP address, domain, selector and full key fingerprint and asks the archives about the public key URL. Without this check, the wizard cannot confirm unsigned DNS setup.</span></label>
           <div class="actions">
             <button id="w4-verify" class="primary" type="button">Check my setup live</button>
@@ -307,7 +293,7 @@
             <summary>Save for emergencies: how to revoke this key</summary>
             <div class="wizard-disclosure-body">
               <p class="hint">If your private key is ever lost or exposed, immediately replace the DNS TXT value with <code id="w4-dns-rev-line"></code>.</p>
-              <p class="domain-line">Replace the website record at its original URL, <code id="w4-rev-url"></code>, with the labeled revocation below.</p>
+              <p class="domain-line">Replace the website record at its original URL, <code id="w4-rev-url"></code>, with the JSON revocation below plus one LF. Update or retire any legacy files too.</p>
               <div class="code-box">
                 <div class="code-head"><strong>Website revocation record</strong><button type="button" class="copy-btn" id="w4-copy-rev">Copy</button></div>
                 <pre id="w4-rev-line"></pre>

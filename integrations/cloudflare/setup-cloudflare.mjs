@@ -4,7 +4,7 @@
  *
  * Automates three steps on Cloudflare:
  *   1. Creates or updates the DNS TXT record <selector>._sdpp.<domain>
- *   2. Deploys the SDPP /.well-known/sdpp/* Worker with your public .txt and .pub files
+ *   2. Deploys the SDPP /.well-known/sdpp/* Worker with your public JSON record
  *   3. Attaches the route <domain>/.well-known/sdpp/*
  *
  * Usage:
@@ -12,8 +12,7 @@
  *   node setup-cloudflare.mjs \
  *     --domain example.org \
  *     --selector press1 \
- *     --txt ./<hash-stem>.txt \
- *     --pub ./<hash-stem>.pub
+ *     --json ./<hash-stem>.json
  *
  * Required Cloudflare API token permissions (least privilege):
  *   - Zone > Zone > Read (for your domain)
@@ -27,11 +26,11 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { readFileSync, statSync } from 'node:fs';
+import { basename, dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { domainToASCII, domainToUnicode, fileURLToPath } from 'node:url';
-import { isValidKeyRecord, isValidSelector, keyFileStem, parseKeysConfig, readRecord, readPublicKey, validIdnaCharacters } from './src/worker.js';
+import { isValidKeyRecord, isValidSelector, keyFileStem, parseKeysConfig, readRecord, storedRecord, validIdnaCharacters } from './src/worker.js';
 
 const CF_API = 'https://api.cloudflare.com/client/v4';
 
@@ -58,14 +57,6 @@ export function defaultScriptName(domain) {
 
 export function isRevocationRecord(line) {
   return isValidKeyRecord(line) && line.endsWith('ph=');
-}
-
-export function resolveTextOrFile(value) {
-  if (!value) return '';
-  if (existsSync(value)) {
-    return readFileSync(value, 'utf8');
-  }
-  return value;
 }
 
 export function buildDnsTxtPayload(domain, selector, txtRecord) {
@@ -172,28 +163,27 @@ function checkTransition(selector, previous, next) {
 }
 
 /** Preserve every existing binding, allowing only a one-time retirement or permanent revocation. */
-export async function mergeKeysMap(existingKeys, d, s, txt, pub = '') {
-  const record = readRecord(txt, d, s);
+export async function mergeKeysMap(existingKeys, d, s, json, filename) {
+  const record = await readRecord(json, d, s);
   const keys = await parseKeysConfig({ SDPP_KEYS: existingKeys }, d);
   const prev = Object.hasOwn(keys, s) ? keys[s] : undefined;
-  if (prev) checkTransition(s, readRecord(prev.txt, d, s).dns, record.dns);
+  if (prev) checkTransition(s, (await storedRecord(prev)).dns, record.dns);
   const ph = record.ph || prev?.ph;
   if (!ph) throw new Error('Cannot revoke without the previous key fingerprint');
-  if (!record.ph && pub) throw new Error('Omit .pub for revocation');
   const stem = keyFileStem(ph);
+  if (filename !== undefined && filename !== `${stem}.json`) throw new Error('Publisher filename mismatch');
   if (Object.values(keys).some(entry => entry.s !== s && keyFileStem(entry.ph) === stem)) {
-    throw new Error(`Conflicting selectors or digests at ${stem}.txt`);
+    throw new Error(`Conflicting selectors or digests at ${stem}.json`);
   }
-  const key = pub ? await readPublicKey(pub, d, s, record.algorithm, ph) : '';
-  return { ...keys, [s]: { d, s, ph, txt: record.line, pub: record.ph ? key || prev?.pub || '' : '' } };
+  return { ...keys, [s]: { d, s, ph, json: record.line } };
 }
 
 export async function upsertSdppOnCloudflare({
   token,
   domain,
   selector,
-  txt,
-  pub = '',
+  json,
+  filename,
   scriptName,
   existingKeys = {},
   workerSource,
@@ -202,22 +192,19 @@ export async function upsertSdppOnCloudflare({
 }) {
   const cleanDomain = normalizeDomain(domain);
   const cleanSelector = String(selector || '').trim();
-  const { dns: cleanTxt, algorithm } = readRecord(txt, cleanDomain, cleanSelector);
+  const { dns: cleanTxt, algorithm } = await readRecord(json, cleanDomain, cleanSelector);
   const dnsPayload = buildDnsTxtPayload(cleanDomain, cleanSelector, cleanTxt);
-  const publicUrls = entry => {
-    const base = `https://${cleanDomain}/.well-known/sdpp/${keyFileStem(entry.ph)}`;
-    return { httpsTxtUrl: `${base}.txt`, httpsPubUrl: entry.pub ? `${base}.pub` : null };
-  };
+  const publicUrl = entry => `https://${cleanDomain}/.well-known/sdpp/${keyFileStem(entry.ph)}.json`;
 
   const resolvedScriptName = scriptName || defaultScriptName(cleanDomain);
   const routePattern = `${cleanDomain}/.well-known/sdpp/*`;
   const warnings = [];
 
   if (dryRun) {
-    const keysMap = await mergeKeysMap(existingKeys, cleanDomain, cleanSelector, txt, pub);
+    const keysMap = await mergeKeysMap(existingKeys, cleanDomain, cleanSelector, json, filename);
     return {
       dryRun: true,
-      ...publicUrls(keysMap[cleanSelector]),
+      httpsUrl: publicUrl(keysMap[cleanSelector]),
       dnsRecord: dnsPayload,
       scriptName: resolvedScriptName,
       routePattern,
@@ -269,17 +256,20 @@ export async function upsertSdppOnCloudflare({
     ? await fetchExistingWorkerKeys(fetchImpl, token, accountId, matchedRoute.script, cleanDomain)
     : {};
   const combinedExisting = { ...routedKeys };
-  for (const source of [remoteKeys, existingKeys]) {
+  for (const source of [remoteKeys, await parseKeysConfig({ SDPP_KEYS: existingKeys }, cleanDomain)]) {
     for (const [name, entry] of Object.entries(source)) {
       if (!isValidSelector(name)) throw new Error('Cannot preserve an invalid Worker selector.');
       if (Object.hasOwn(combinedExisting, name) &&
-          ['d', 's', 'ph', 'txt', 'pub'].some(field => combinedExisting[name][field] !== entry[field])) {
+          ['d', 's', 'ph', 'json', 'txt', 'pub'].some(field => combinedExisting[name][field] !== entry[field])) {
         throw new Error(`Conflicting Worker records for selector "${name}"; no keys were updated.`);
       }
       combinedExisting[name] = entry;
     }
   }
-  const keysMap = await mergeKeysMap(combinedExisting, cleanDomain, cleanSelector, txt, pub);
+  const keysMap = await mergeKeysMap(combinedExisting, cleanDomain, cleanSelector, json, filename);
+  for (const entry of Object.values(keysMap)) {
+    if (!entry.json) warnings.push(`Selector "${entry.s}" remains reserved but needs its original public key to publish JSON.`);
+  }
 
   // Read existing DNS before making any changes.
   const existingDns = await cfRequest(
@@ -351,7 +341,7 @@ export async function upsertSdppOnCloudflare({
     routePattern,
     routeAction,
     selectors: Object.keys(keysMap),
-    ...publicUrls(keysMap[cleanSelector]),
+    httpsUrl: publicUrl(keysMap[cleanSelector]),
     warnings,
   };
 }
@@ -377,48 +367,47 @@ async function main() {
       '',
       'Usage:',
       '  CLOUDFLARE_API_TOKEN=... node setup-cloudflare.mjs \\',
-      '    --domain example.org --selector press1 --txt ./<hash-stem>.txt [--pub ./<hash-stem>.pub]',
+      '    --domain example.org --selector press1 --json ./<hash-stem>.json',
       '',
       'Options:',
       '  --domain    Your domain (e.g. example.org)',
       '  --selector  Key selector (e.g. press1)',
-      '  --txt       Path to <hash-stem>.txt OR its labeled v=SDPP1; d=...; s=...; a=...; ph=... line',
-      '  --pub       Optional path to <hash-stem>.pub OR its labeled public key line',
+      '  --json      Path to <hash-stem>.json (publisher JSON with one final LF)',
       '  --token     Cloudflare API token (defaults to CLOUDFLARE_API_TOKEN)',
       '  --script    Worker name (default: sdpp-<domain-slug>)',
       '  --dry-run   Validate inputs and print planned changes without calling Cloudflare',
       '',
       'Use DNSSEC if available. For unsigned DNS, confirm a matching witness capture',
-      'of the deployed .txt before signing. Never reuse a selector.',
+      'of the deployed JSON before signing. Never reuse a selector.',
     ].join('\n'));
     return;
   }
 
-  let { domain, selector, txt, pub, token, script } = args;
+  if ('txt' in args || 'pub' in args) throw new Error('Use --json with a complete publisher JSON file.');
+  let { domain, selector, json, token, script } = args;
   token = token || process.env.CLOUDFLARE_API_TOKEN || '';
 
-  if (!domain || !selector || !txt) {
+  if (!domain || !selector || !json) {
     const rl = createInterface({ input: process.stdin, output: process.stdout });
     try {
       if (!domain) domain = await rl.question('Domain (e.g. example.org): ');
       if (!selector) selector = (await rl.question('Selector [press1]: ')) || 'press1';
-      if (!txt) txt = await rl.question('Path to <hash-stem>.txt (or paste the labeled line): ');
-      if (!pub) pub = await rl.question('Optional path to <hash-stem>.pub (or press Enter to skip): ');
+      if (!json) json = await rl.question('Path to <hash-stem>.json: ');
       if (!token && !args.dryRun) token = await rl.question('Cloudflare API Token: ');
     } finally {
       rl.close();
     }
   }
 
-  const resolvedTxt = resolveTextOrFile(txt);
-  const resolvedPub = resolveTextOrFile(pub);
+  const stat = statSync(json);
+  if (!stat.isFile() || stat.size > 4096) throw new Error('Expected a publisher JSON file of at most 4096 bytes.');
 
   const result = await upsertSdppOnCloudflare({
     token,
     domain,
     selector,
-    txt: resolvedTxt,
-    pub: resolvedPub,
+    json: readFileSync(json, 'utf8'),
+    filename: basename(json),
     scriptName: script || undefined,
     dryRun: !!args.dryRun,
   });
@@ -435,9 +424,8 @@ async function main() {
   console.log(`  DNS TXT   (${result.dnsAction}): ${result.dnsName}`);
   console.log(`  Worker    (deployed): ${result.scriptName} (selectors: ${result.selectors.join(', ')})`);
   console.log(`  Route     (${result.routeAction}): ${result.routePattern}`);
-  console.log(`  HTTPS     .txt: ${result.httpsTxtUrl}`);
-  if (result.httpsPubUrl) console.log(`  HTTPS     .pub: ${result.httpsPubUrl}`);
-  console.log('  For unsigned DNS, confirm a matching witness capture of the .txt before signing.');
+  console.log(`  HTTPS     JSON: ${result.httpsUrl}`);
+  console.log('  For unsigned DNS, confirm a matching witness capture of the JSON before signing.');
   for (const w of result.warnings || []) {
     console.warn(`  Warning:  ${w}`);
   }

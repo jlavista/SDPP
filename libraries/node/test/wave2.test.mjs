@@ -25,7 +25,6 @@ import {
   keyFingerprint,
   keyFileStem,
   parseRecord,
-  publicKeyFile,
   generateKey,
   loadPrivateKey,
   publicKey,
@@ -504,7 +503,7 @@ test('loadPrivateKey enforces strict outer PKCS#8 DER and [1] publicKey validati
   await assert.rejects(loadPrivateKey(nonCanon), err => err instanceof KeyFileError);
 });
 
-test('HTTPS key-file parsing rejects bare CR and accepts LF and CRLF', async () => {
+test('HTTPS key-file parsing requires exactly one LF', async () => {
   const priv = generateKey('mldsa87');
   const txt = httpsKeyFile(priv, 'example.org', 'key1').trimEnd();
   const data = new TextEncoder().encode('hello');
@@ -518,8 +517,7 @@ test('HTTPS key-file parsing rejects bare CR and accepts LF and CRLF', async () 
   assert.equal(lf.path, 'dns+https');
 
   const { records: [crlf] } = await verify(data, { sidecar, ...makeVerifierNetwork(priv, { dnssec: false, httpsLine: txt + '\r\n' }) });
-  assert.equal(crlf.status, 'Verified (DNS + HTTPS)');
-  assert.equal(crlf.path, 'dns+https');
+  assert.equal(crlf.status, 'Unable to verify');
 });
 
 // ============================================================================
@@ -549,59 +547,40 @@ test('web/optout.ts verifies RSA exponents > 4 bytes (1-octet and 3-octet RFC 31
 });
 
 // ============================================================================
-// 5. Optional .pub warning in web/check-domain.ts
+// 5. Website JSON and witness checks in web/check-domain.ts
 // ============================================================================
-test('web/check-domain.ts reports optional .pub errors as warnings and preserves readiness', async () => {
-  const { checkPublicKeyFile, pubFinding, verdict } = await importWebModule('web/check-domain.ts');
+test('web/check-domain.ts requires a valid JSON publication and a matching capture for unsigned DNS only', async () => {
+  const { verdict } = await importWebModule('web/check-domain.ts');
   const key = generateKey('mldsa87');
   const other = generateKey('mldsa87');
-  const pubB64 = publicKeyFile(key, 'example.org', 'key1').trimEnd();
-  const otherB64 = publicKeyFile(other, 'example.org', 'key1').trimEnd();
   const ph = createHash('sha512').update(publicKey(key)).digest('base64');
   const line = dnsTxtRecord(key);
-  const keyRec = { algorithm: 'mldsa87', fingerprint: ph, revoked: false, line };
-
-  const ok = checkPublicKeyFile(new TextEncoder().encode(pubB64), keyRec, 'example.org', 'key1');
-  assert.equal(ok.kind, 'verified');
+  const keyRec = { algorithm: 'mldsa87', fingerprint: ph, revoked: false, notAfter: null, line };
 
   const dnsSecure = { diag: { owner: 'key1._sdpp.example.org', state: 'secure', rcode: 'NOERROR', txt: [line] }, key: keyRec };
   const dnsInsecure = { diag: { state: 'insecure', rcode: 'NOERROR', txt: [line] }, key: keyRec };
 
-  // Servers such as GitHub Pages map .pub to application/x-mspublisher; a matching .pub must verify without warning.
-  const pubNonText = pubFinding(dnsSecure, {
-    ok: true, body: new TextEncoder().encode(pubB64 + '\n'),
-    reason: 'HTTP 200', contentType: 'application/x-mspublisher',
-  });
-  assert.equal(pubNonText.kind, 'verified');
-  assert.equal(pubNonText.summary, 'Present; its SHA-512 equals ph (ML-DSA-87 public key).');
-
-  const wrong = checkPublicKeyFile(new TextEncoder().encode(otherB64), keyRec, 'example.org', 'key1');
-  assert.equal(wrong.kind, 'warn');
-  assert.match(wrong.summary, /^Optional \.pub key file /);
-  assert.ok(!/Verifiers cannot confirm/i.test(wrong.summary));
-
-  const missing = pubFinding(dnsSecure, { ok: false, reason: 'Server returned HTTP 404 (expected HTTP 200).' });
-  assert.equal(missing.kind, 'warn');
-  assert.match(missing.summary, /^Optional \.pub key file not available:/);
-  assert.ok(!/Verifiers cannot confirm/i.test(missing.summary));
-
-  // Valid DNSSEC domain remains Ready (DNSSEC) even when optional .pub is wrong or missing.
-  const dnssecReady = verdict(dnsSecure, undefined, wrong, 'example.org', 'key1', 'key1._sdpp.example.org');
+  const dnssecReady = verdict(dnsSecure, undefined, 'example.org', 'key1', 'key1._sdpp.example.org');
   assert.equal(dnssecReady.kind, 'verified');
   assert.equal(dnssecReady.badge, 'Ready (DNSSEC)');
   assert.ok(!/Verifiers cannot confirm/i.test(dnssecReady.summary));
 
-  // Website files do not supply missing DNS votes or a capture.
-  const httpsOk = { ok: true, body: new TextEncoder().encode(httpsKeyFile(key, 'example.org', 'key1')), reason: 'HTTP 200', contentType: 'text/plain' };
-  assert.equal(verdict(dnsInsecure, httpsOk, wrong, 'example.org', 'key1', 'key1._sdpp.example.org').kind, 'invalid');
+  // The website file does not supply missing DNS votes or a capture.
+  const file = httpsKeyFile(key, 'example.org', 'key1');
+  const httpsOk = { ok: true, body: new TextEncoder().encode(file), reason: 'HTTP 200', contentType: 'application/json' };
+  assert.equal(verdict(dnsInsecure, httpsOk, 'example.org', 'key1', 'key1._sdpp.example.org').kind, 'invalid');
   dnsInsecure.diag.resolvers = ['Cloudflare', 'Google', 'Quad9'];
-  const incomplete = verdict(dnsInsecure, httpsOk, wrong, 'example.org', 'key1', 'key1._sdpp.example.org');
+  const incomplete = verdict(dnsInsecure, httpsOk, 'example.org', 'key1', 'key1._sdpp.example.org');
   assert.equal(incomplete.badge, 'Setup incomplete');
-  const httpsReady = verdict(dnsInsecure, httpsOk, wrong, 'example.org', 'key1', 'key1._sdpp.example.org',
+  for (const body of [file.trimEnd(), httpsKeyFile(other, 'example.org', 'key1'), file.replace('}', ',"na":0}')]) {
+    const bad = { ...httpsOk, body: new TextEncoder().encode(body) };
+    assert.equal(verdict(dnsInsecure, bad, 'example.org', 'key1', 'key1._sdpp.example.org',
+      { onRecordSince: FIXED_TIME }).badge, 'Setup incomplete');
+  }
+  const httpsReady = verdict(dnsInsecure, httpsOk, 'example.org', 'key1', 'key1._sdpp.example.org',
     { onRecordSince: FIXED_TIME });
   assert.equal(httpsReady.kind, 'verified');
   assert.equal(httpsReady.badge, 'Ready (DNS + public record)');
-  assert.match(httpsReady.summary, /Warning: Optional \.pub key file/);
   assert.ok(!/Verifiers cannot confirm/i.test(httpsReady.summary));
 
   const { assess } = await importWebModule('web/witness.ts');
@@ -609,7 +588,7 @@ test('web/check-domain.ts reports optional .pub errors as warnings and preserves
     { id: 'ia', observations: [{ at: FIXED_TIME, match: true }] },
     { id: 'arquivo', observations: [{ at: FIXED_TIME, match: false }] },
   ], FIXED_TIME);
-  const conflict = verdict(dnsInsecure, httpsOk, ok, 'example.org', 'key1', 'key1._sdpp.example.org', tie);
+  const conflict = verdict(dnsInsecure, httpsOk, 'example.org', 'key1', 'key1._sdpp.example.org', tie);
   assert.equal(conflict.badge, 'Not ready');
   assert.match(conflict.summary, /Newest capture differs/);
 });
@@ -829,7 +808,7 @@ test('verify trusts RFC 3161 tokens that embed a cross-signed copy of a trusted 
   const sidecar = new Uint8Array(await fs.readFile(join(REPO_ROOT, 'examples', 'dispatch.txt.sdpp')));
   const key = parseRecord(Buffer.from(sidecar).toString('ascii').trimEnd()).publicKey;
   const keyLine = dnsTxtRecord(key);
-  const file = await fs.readFile(join(REPO_ROOT, 'public', '.well-known', 'sdpp', `${keyFileStem(keyFingerprint(key))}.txt`), 'ascii');
+  const file = await fs.readFile(join(REPO_ROOT, 'public', '.well-known', 'sdpp', `${keyFileStem(keyFingerprint(key))}.json`), 'ascii');
   const net = {
     witnesses: [],
     lookupProvider: async () => ({ txt: [keyLine], state: 'insecure' }),

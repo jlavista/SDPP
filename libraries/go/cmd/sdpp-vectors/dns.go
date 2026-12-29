@@ -53,7 +53,8 @@ func buildDNSCases() *dnsFile {
 	fp := k87.fingerprint()
 	revoked87 := "v=SDPP1; a=mldsa87; ph="
 	revoked65 := "v=SDPP1; a=mldsa65; ph="
-	otherKey := "v=SDPP1; a=mldsa87; ph=" + newMLKey("mldsa87", seedFrom(0x40)).fingerprint()
+	other := newMLKey("mldsa87", seedFrom(0x40))
+	otherKey := other.dnsLine()
 	otherAlg := "v=SDPP1; a=mldsa65; ph=" + fp
 	none := []string{}
 	var cases []dnsCase
@@ -62,39 +63,48 @@ func buildDNSCases() *dnsFile {
 			Expect: expect, ExpectKeyLookups: keyLookups, ExpectHTTPSLookups: httpsLookups})
 		return &cases[len(cases)-1]
 	}
-	body := func(line string) *string { return strPtr(labeled(exampleDomain, "key1", line)) }
+	jsonLine := publisherLine(exampleDomain, "key1", k87)
+	active := strPtr(jsonLine + "\n")
+	otherBody := strPtr(publisherLine(exampleDomain, "key1", other) + "\n")
+	tombstone := strPtr(`{"v":"SDPP1","d":"example.org","s":"key1","a":"mldsa87","ph":""}` + "\n")
+	tombstone65 := strPtr(strings.Replace(*tombstone, "mldsa87", "mldsa65", 1))
 
 	// Matching key record.
 	add("secure-match", "DNSSEC-secure matching key record: Verified (DNSSEC); HTTPS is not contacted.",
 		stateSecure, []string{line}, nil, statusDNSSEC, 1, 0)
 	add("secure-match-https-differs", "DNSSEC-secure matching key record; the HTTPS body (never fetched) is a "+
 		"revoked line.",
-		stateSecure, []string{line}, body(revoked87+"\n"), statusDNSSEC, 1, 0)
-	add("insecure-https-lf", "Proven-insecure matching key record and the labeled HTTPS line with LF.",
-		stateInsecure, []string{line}, body(line+"\n"), statusHTTPS, 1, 1)
-	add("insecure-https-crlf", "Proven-insecure matching key record and the labeled HTTPS line with CRLF.",
-		stateInsecure, []string{line}, body(line+"\r\n"), statusHTTPS, 1, 1)
-	add("insecure-https-no-line-end", "Proven-insecure matching key record and the labeled HTTPS line without "+
-		"a line end.",
-		stateInsecure, []string{line}, body(line), statusHTTPS, 1, 1)
-	add("insecure-https-different-line", "Proven-insecure matching key record; HTTPS serves another key's line.",
-		stateInsecure, []string{line}, body(otherKey+"\n"), statusUnable, 1, 1)
-	add("insecure-https-wrong-domain", "A parent domain cannot use a subdomain's file.",
-		stateInsecure, []string{line}, strPtr(labeled("sub.example.org", "key1", line)+"\n"), statusUnable, 1, 1)
-	add("insecure-https-wrong-selector", "Same key, different selector.",
-		stateInsecure, []string{line}, strPtr(labeled(exampleDomain, "key2", line)+"\n"), statusUnable, 1, 1)
+		stateSecure, []string{line}, tombstone, statusDNSSEC, 1, 0)
+	add("insecure-https-lf", "Proven-insecure matching key record and the canonical HTTPS JSON with LF.",
+		stateInsecure, []string{line}, active, statusHTTPS, 1, 1)
+	reject := func(id, description, body string) {
+		add("insecure-https-"+id, description, stateInsecure, []string{line}, strPtr(body), statusUnable, 1, 1)
+	}
+	replace := func(old, next string) string { return strings.Replace(*active, old, next, 1) }
+	reject("crlf", "CRLF instead of LF.", jsonLine+"\r\n")
+	reject("no-line-end", "Missing terminal LF.", jsonLine)
+	reject("different-line", "HTTPS serves another key.", *otherBody)
+	reject("wrong-domain", "A parent domain cannot use a subdomain's file.", replace("example.org", "sub.example.org"))
+	reject("wrong-selector", "Same key, different selector.", replace("key1", "key2"))
 	changed := sha512Of(k87.pk)
 	changed[12] ^= 1
-	add("insecure-https-same-prefix", "Same 100-bit filename prefix but a different full ph.",
-		stateInsecure, []string{line}, body(strings.Replace(line, fp, b64(changed), 1)+"\n"), statusUnable, 1, 1)
-	add("insecure-https-two-lf", "Proven-insecure matching key record; the HTTPS line ends in two LFs.",
-		stateInsecure, []string{line}, body(line+"\n\n"), statusUnable, 1, 1)
-	add("insecure-https-cr-only", "Proven-insecure matching key record; the HTTPS line ends in a lone CR.",
-		stateInsecure, []string{line}, body(line+"\r"), statusUnable, 1, 1)
-	add("insecure-https-trailing-space", "Proven-insecure matching key record; the HTTPS line has a trailing space.",
-		stateInsecure, []string{line}, body(line+" \n"), statusUnable, 1, 1)
-	add("insecure-https-bom", "Proven-insecure matching key record; the HTTPS body starts with a UTF-8 BOM.",
-		stateInsecure, []string{line}, body("\ufeff"+line+"\n"), statusUnable, 1, 1)
+	reject("same-prefix", "Same 100-bit filename prefix but a different full ph.", replace(fp, b64(changed)))
+	reject("two-lf", "Two terminal LFs.", *active+"\n")
+	reject("cr-only", "Lone CR.", jsonLine+"\r")
+	reject("trailing-space", "Trailing space.", jsonLine+" \n")
+	reject("bom", "UTF-8 BOM.", "\ufeff"+*active)
+	reject("duplicate", "Duplicate selector member.", replace(`"s":`, `"s":"key1","s":`))
+	reject("unknown", "Unknown member.", replace(`}`, `,"x":1}`))
+	reject("embedded", "Embedded signature member.", replace(`}`, `,"$sdpp":[]}`))
+	reject("order", "Reordered members.", replace(`"d":"example.org","s":"key1"`, `"s":"key1","d":"example.org"`))
+	reject("escape", "Escaped slash in Base64.", replace(`/`, `\/`))
+	reject("space", "Insignificant JSON whitespace is not canonical.", replace(`,`, `, `))
+	reject("wrong-key", "Different public key with the DNS fingerprint.", replace(b64(k87.pk), b64(other.pk)))
+	reject("missing-key", "No public key.", replace(`"p":"`+b64(k87.pk)+`",`, ``))
+	reject("noncanonical-ph", "Nonzero unused bits of ph.", replace(fp, setPadBit(fp, len(fp)-3, b64Std)))
+	reject("cutoff", "Cutoff differs from DNS.", replace(`}`, `,"na":1800000000}`))
+	reject("tombstone", "A tombstone cannot confirm an active key.", *tombstone)
+	reject("oversized", "Record longer than 4096 bytes.", replace(`}`, `,"x":"`+strings.Repeat("a", 4096)+`"}`))
 	add("insecure-https-unavailable", "Proven-insecure matching key record; the HTTPS fetch fails.",
 		stateInsecure, []string{line}, nil, statusUnable, 1, 1)
 
@@ -105,16 +115,16 @@ func buildDNSCases() *dnsFile {
 		stateSecure, []string{otherAlg}, nil, statusUnable, 1, 0)
 	add("insecure-ph-mismatch", "Proven-insecure key record with another key's fingerprint, also served "+
 		"over HTTPS: HTTPS is not contacted.",
-		stateInsecure, []string{otherKey}, body(otherKey+"\n"), statusUnable, 1, 0)
-	add("insecure-a-mismatch", "Proven-insecure key record with a=mldsa65, also served over HTTPS: HTTPS "+
+		stateInsecure, []string{otherKey}, otherBody, statusUnable, 1, 0)
+	add("insecure-a-mismatch", "Proven-insecure key record with a=mldsa65: HTTPS "+
 		"is not contacted.",
-		stateInsecure, []string{otherAlg}, body(otherAlg+"\n"), statusUnable, 1, 0)
+		stateInsecure, []string{otherAlg}, strPtr(publisherLine(exampleDomain, "key1", key65())+"\n"), statusUnable, 1, 0)
 
 	// DNS failures.
 	add("indeterminate", "The DNSSEC state is not established: no HTTPS fallback.",
-		stateIndeterminate, []string{line}, body(line+"\n"), statusUnable, 1, 0)
+		stateIndeterminate, []string{line}, active, statusUnable, 1, 0)
 	add("resolver-error", "The lookup fails: no HTTPS fallback.",
-		stateError, none, body(line+"\n"), statusUnable, 1, 0)
+		stateError, none, active, statusUnable, 1, 0)
 
 	// Revocation.
 	add("secure-revoked", "DNSSEC-secure revoked key record (empty ph=).",
@@ -123,24 +133,24 @@ func buildDNSCases() *dnsFile {
 		"revoked record is not compared.",
 		stateSecure, []string{revoked65}, nil, statusRevoked, 1, 0)
 	add("insecure-revoked", "Classified unsigned revocation: no publisher confirmation.",
-		stateInsecure, []string{revoked87}, body(revoked87+"\n"), statusRevoked, 1, 0)
+		stateInsecure, []string{revoked87}, tombstone, statusRevoked, 1, 0)
 	add("insecure-revoked-other-algorithm", "An empty ph= revokes the selector regardless of algorithm.",
-		stateInsecure, []string{revoked65}, body(revoked65+"\n"), statusRevoked, 1, 0)
+		stateInsecure, []string{revoked65}, tombstone65, statusRevoked, 1, 0)
 	add("insecure-revoked-https-valid", "An old website copy cannot revive a revoked key.",
-		stateInsecure, []string{revoked87}, body(line+"\n"), statusRevoked, 1, 0)
+		stateInsecure, []string{revoked87}, active, statusRevoked, 1, 0)
 	add("insecure-revoked-https-unavailable", "A missing website copy cannot prevent revocation.",
 		stateInsecure, []string{revoked87}, nil, statusRevoked, 1, 0)
 	add("insecure-revoked-https-other-algorithm", "Different publisher copy: do not contact the publisher.",
-		stateInsecure, []string{revoked87}, body(revoked65+"\n"), statusRevoked, 1, 0)
+		stateInsecure, []string{revoked87}, tombstone65, statusRevoked, 1, 0)
 	add("indeterminate-revoked", "A revoked key record with an indeterminate DNSSEC state does not establish "+
 		"revocation.",
-		stateIndeterminate, []string{revoked87}, body(revoked87+"\n"), statusUnable, 1, 0)
+		stateIndeterminate, []string{revoked87}, tombstone, statusUnable, 1, 0)
 
 	// Missing, malformed and ambiguous key records.
 	add("secure-no-txt", "No TXT record at the owner name.", stateSecure, none, nil, statusUnable, 1, 0)
 	add("insecure-no-txt", "No TXT record on a proven-insecure delegation: an HTTPS line alone does not "+
 		"authorize a key.",
-		stateInsecure, none, body(line+"\n"), statusUnable, 1, 0)
+		stateInsecure, none, active, statusUnable, 1, 0)
 	add("malformed-ph-truncated", "A key record whose ph is truncated to 84 characters.",
 		stateSecure, []string{line[:len(line)-4]}, nil, statusUnable, 1, 0)
 	add("malformed-ph-nonzero-pad-bits", "A key record whose ph has a nonzero unused bit (noncanonical Base64).",
@@ -169,7 +179,7 @@ func buildDNSCases() *dnsFile {
 	return &dnsFile{
 		Protocol: protocol,
 		Description: "Key-record and publisher HTTPS outcomes for the mldsa87-detached vector of " +
-			"sdpp-test-vectors-01.json: verify its record (or content_hex) with witnesses disabled. Simulate each " +
+			"sdpp-test-vectors-02.json: verify its record (or content_hex) with witnesses disabled. Simulate each " +
 			"independent resolver returning dns_state and dns_txt at dns_owner (state error makes it fail). Count " +
 			"distinct owners, not operators. Opt in to fetchHttpsKey returning https_body (failing when " +
 			"null). redirect_cases test redirectAllowed. Generated by libraries/go/cmd/sdpp-vectors.",
@@ -224,7 +234,7 @@ func buildWireCases(line string) []wireCase {
 }
 
 func buildRedirectCases() []redirectCase {
-	const www = "https://www.example.org/.well-known/sdpp/{stem}.txt"
+	const www = "https://www.example.org/.well-known/sdpp/{stem}.json"
 	key := key87()
 	paths := strings.NewReplacer("{stem}", fileStem(key), "{other}", fileStem(key65()))
 	follow, reject := "follow", "reject"
@@ -238,28 +248,30 @@ func buildRedirectCases() []redirectCase {
 		c("example.org", 308, www, follow),
 		c("example.org", 303, www, reject),
 		c("example.org", 300, www, reject),
-		c("example.org", 301, "https://www.example.org:443/.well-known/sdpp/{stem}.txt", follow),
-		c("example.org", 301, "//www.example.org/.well-known/sdpp/{stem}.txt", follow),
-		c("www.example.org", 301, "https://example.org/.well-known/sdpp/{stem}.txt", follow),
-		c("www.example.org", 301, "https://www.www.example.org/.well-known/sdpp/{stem}.txt", reject),
-		c("www.org", 301, "https://org/.well-known/sdpp/{stem}.txt", reject),
-		c("example.org", 301, "https://example.org/.well-known/sdpp/{stem}.txt", reject),
-		c("example.org", 301, "/.well-known/sdpp/{stem}.txt", reject),
-		c("example.org", 301, "https://example.net/.well-known/sdpp/{stem}.txt", reject),
-		c("example.org", 301, "https://www.example.org.evil.example/.well-known/sdpp/{stem}.txt", reject),
-		c("example.org", 301, "http://www.example.org/.well-known/sdpp/{stem}.txt", reject),
-		c("example.org", 301, "https://www.example.org:8443/.well-known/sdpp/{stem}.txt", reject),
-		c("example.org", 301, "https://www.example.org/.well-known/sdpp/{stem}.txt?x=1", reject),
-		c("example.org", 301, "https://www.example.org/.well-known/sdpp/{stem}.txt#x", reject),
-		c("example.org", 301, "https://user@www.example.org/.well-known/sdpp/{stem}.txt", reject),
-		c("example.org", 301, "https://www.example.org/.well-known/sdpp/{other}.txt", reject),
+		c("example.org", 301, "https://www.example.org:443/.well-known/sdpp/{stem}.json", follow),
+		c("example.org", 301, "//www.example.org/.well-known/sdpp/{stem}.json", follow),
+		c("www.example.org", 301, "https://example.org/.well-known/sdpp/{stem}.json", follow),
+		c("www.example.org", 301, "https://www.www.example.org/.well-known/sdpp/{stem}.json", reject),
+		c("www.org", 301, "https://org/.well-known/sdpp/{stem}.json", reject),
+		c("example.org", 301, "https://example.org/.well-known/sdpp/{stem}.json", reject),
+		c("example.org", 301, "/.well-known/sdpp/{stem}.json", reject),
+		c("example.org", 301, "https://example.net/.well-known/sdpp/{stem}.json", reject),
+		c("example.org", 301, "https://www.example.org.evil.example/.well-known/sdpp/{stem}.json", reject),
+		c("example.org", 301, "http://www.example.org/.well-known/sdpp/{stem}.json", reject),
+		c("example.org", 301, "https://www.example.org:8443/.well-known/sdpp/{stem}.json", reject),
+		c("example.org", 301, "https://www.example.org/.well-known/sdpp/{stem}.json?x=1", reject),
+		c("example.org", 301, "https://www.example.org/.well-known/sdpp/{stem}.json#x", reject),
+		c("example.org", 301, "https://user@www.example.org/.well-known/sdpp/{stem}.json", reject),
+		c("example.org", 301, "https://www.example.org/.well-known/sdpp/{other}.json", reject),
+		c("example.org", 301, "https://www.example.org/.well-known/sdpp/{stem}.txt", reject),
+		c("example.org", 301, "https://www.example.org/.well-known/sdpp/{stem}.pub", reject),
 		c("example.org", 301, "https://www.example.org/", reject),
 		// Scheme and host compare case-insensitively (RFC 3986 Sections 3.1 and 3.2.2); the path does not.
-		c("example.org", 301, "HTTPS://WWW.Example.ORG/.well-known/sdpp/{stem}.txt", follow),
-		c("example.org", 301, "https://www.example.org/.WELL-KNOWN/sdpp/{stem}.txt", reject),
+		c("example.org", 301, "HTTPS://WWW.Example.ORG/.well-known/sdpp/{stem}.json", follow),
+		c("example.org", 301, "https://www.example.org/.WELL-KNOWN/sdpp/{stem}.json", reject),
 		// A Location is an ASCII URI-reference: no Unicode case folding (U+212A KELVIN SIGN lowercases to "k") and no
 		// backslash-as-slash parsing.
-		c("kiwi.example", 301, "https://www.\u212aiwi.example/.well-known/sdpp/{stem}.txt", reject),
-		c("example.org", 301, `https:\\www.example.org\.well-known\sdpp\{stem}.txt`, reject),
+		c("kiwi.example", 301, "https://www.\u212aiwi.example/.well-known/sdpp/{stem}.json", reject),
+		c("example.org", 301, `https:\\www.example.org\.well-known\sdpp\{stem}.json`, reject),
 	}
 }

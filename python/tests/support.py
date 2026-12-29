@@ -1,6 +1,6 @@
 """Shared test material: fixture access, the test-vector keys, deterministic sample files and a verification helper.
 
-TEST MATERIAL ONLY: the seeds below are the public seeds of fixtures/sdpp-test-vectors-01.json."""
+TEST MATERIAL ONLY: the seeds below are the public seeds of fixtures/sdpp-test-vectors-02.json."""
 
 from __future__ import annotations
 

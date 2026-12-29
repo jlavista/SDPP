@@ -34,7 +34,7 @@ func fixtureVector(t *testing.T, id string) testVector {
 	var f struct {
 		Vectors []testVector `json:"vectors"`
 	}
-	readFixtureJSON(t, "sdpp-test-vectors-01.json", &f)
+	readFixtureJSON(t, "sdpp-test-vectors-02.json", &f)
 	for _, v := range f.Vectors {
 		if v.ID == id {
 			return v
@@ -58,7 +58,7 @@ func TestCLIPublicationContract(t *testing.T) {
 			IDs                                []string
 		}
 	}
-	readFixtureJSON(t, "sdpp-cli-publication-00.json", &fixture)
+	readFixtureJSON(t, "sdpp-cli-publication-01.json", &fixture)
 	check := func(t *testing.T, c publicationCase, args ...string) {
 		t.Helper()
 		code, out, stderr := runCLI(t, "", append(args, "--json")...)
@@ -78,7 +78,7 @@ func TestCLIPublicationContract(t *testing.T) {
 	}
 	for _, c := range fixture.Inspect {
 		t.Run("inspect/"+c.ID, func(t *testing.T) {
-			path := writeFile(t, filepath.Join(t.TempDir(), "renamed.txt"), []byte(c.Body))
+			path := writeFile(t, filepath.Join(t.TempDir(), "renamed.json"), []byte(c.Body))
 			check(t, c, "inspect-key", path)
 		})
 	}
@@ -134,10 +134,10 @@ type dnsAssuranceFixture struct {
 }
 
 // TestDNSAssuranceFixture runs every key-record and publisher-HTTPS case of
-// sdpp-dns-assurance-cases-01.json through "sdpp verify --json".
+// sdpp-dns-assurance-cases-02.json through "sdpp verify --json".
 func TestDNSAssuranceFixture(t *testing.T) {
 	var f dnsAssuranceFixture
-	readFixtureJSON(t, "sdpp-dns-assurance-cases-01.json", &f)
+	readFixtureJSON(t, "sdpp-dns-assurance-cases-02.json", &f)
 	v := fixtureVector(t, f.Vector)
 	if len(f.Cases) == 0 || f.DNSOwner != v.DNSOwner {
 		t.Fatalf("%d cases, owner %s", len(f.Cases), f.DNSOwner)
@@ -316,23 +316,23 @@ func TestNegativeVectorsFixture(t *testing.T) {
 	}
 }
 
-// TestRedirectFixture checks the publisher redirect rule of check-domain against the redirect
-// cases of sdpp-dns-assurance-cases-01.json, for the .txt line and for the .pub file.
+// Only direct confirmation can follow the narrow alternate-host redirect.
 func TestRedirectFixture(t *testing.T) {
 	var f dnsAssuranceFixture
-	readFixtureJSON(t, "sdpp-dns-assurance-cases-01.json", &f)
+	readFixtureJSON(t, "sdpp-dns-assurance-cases-02.json", &f)
 	if len(f.RedirectCases) == 0 {
 		t.Fatal("no redirect cases")
 	}
 	t.Logf("%d redirect cases", len(f.RedirectCases))
 	for _, c := range f.RedirectCases {
-		for _, ext := range []string{".txt", ".pub"} {
-			location := strings.ReplaceAll(c.Location, ".txt", ext)
-			stem, _ := sdpp.KeyFileStem(c.PH)
-			_, got := redirectTarget(c.Domain, c.Selector, c.PH, "/.well-known/sdpp/"+stem+ext, c.Status, location)
-			if got != (c.Expect == "follow") {
-				t.Errorf("%s/%s %d %q: follow=%v, want %s", c.Domain, c.Selector, c.Status, location, got, c.Expect)
-			}
+		if got := sdpp.RedirectAllowed(c.Domain, c.Selector, c.PH, c.Status, c.Location); got != (c.Expect == "follow") {
+			t.Errorf("%s/%s %d %q: follow=%v, want %s", c.Domain, c.Selector, c.Status, c.Location, got, c.Expect)
+		}
+		stem, _ := sdpp.KeyFileStem(c.PH)
+		path := "/.well-known/sdpp/" + stem + ".json"
+		g := &recordingGet{responses: map[string]*getResponse{c.Domain + " " + path: {Status: c.Status, Location: c.Location, CORS: "*"}}}
+		if got := fetchPublisherFile(g.get, c.Domain, c.Selector, c.PH, browserDiagnostic); got.OK || len(g.requests) != 1 {
+			t.Errorf("publication followed redirect %q: %v", c.Location, g.requests)
 		}
 	}
 }

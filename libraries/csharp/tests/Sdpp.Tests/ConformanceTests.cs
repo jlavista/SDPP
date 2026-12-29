@@ -4,14 +4,16 @@ using System.Text.Json;
 
 namespace Sdpp.Tests;
 
-/// <summary>API.md "Conformance" 1: <c>sdpp-test-vectors-01.json</c> (vectors, key files, version envelopes).</summary>
+/// <summary>API.md "Conformance" 1: <c>sdpp-test-vectors-02.json</c> (vectors, key files, version envelopes).</summary>
 public class VectorConformance
 {
     [Fact]
     public void KeyRecordWitnesses()
     {
-        var f = Fx.Load("sdpp-witness-cases-02.json");
-        var expected = Sdpp.InspectKeyFile(Encoding.ASCII.GetBytes(f.S("https_record")));
+        var f = Fx.Load("sdpp-witness-cases-03.json");
+        Assert.Equal("draft-lavista-sdpp-witness-05", f.S("protocol"));
+        Assert.Equal(Fx.Ref.S("https_body"), f.S("https_record") + "\n");
+        var expected = Sdpp.InspectKeyFile(Fx.Line(f.S("https_record")));
         Assert.Equal(f.S("url"), expected.Url);
         foreach (var test in f.GetProperty("cases").EnumerateArray())
         {
@@ -48,7 +50,7 @@ public class VectorConformance
                 return state switch
                 {
                     "timeout" => null, "revoked" => new(["v=SDPP1; a=mldsa87; ph="], "insecure"),
-                    "changed" => new([f.S("record")], "insecure"),
+                    "changed" => new([f.S("record") + "; na=1"], "insecure"),
                     _ => new(Fx.Secure.Txt, state is "secure" or "indeterminate" ? state : "insecure")
                 };
             }
@@ -63,12 +65,12 @@ public class VectorConformance
             if (at != null)
             {
                 Assert.EndsWith("id_/" + Fx.Ref.S("https_url"), url);
-                Assert.Equal(512, limit);
+                Assert.Equal(4096, limit);
                 return Encoding.ASCII.GetBytes(Fx.Ref.S("https_body"));
             }
             var indexes = f.GetProperty("indexes");
             var index = url.StartsWith("https://arquivo.pt/") ? indexes.S("arquivo") : indexes.GetProperty("ia").GetRawText();
-            return Encoding.UTF8.GetBytes(index.Replace("2026", "2016").Replace(f.S("url"), Fx.Ref.S("https_url")));
+            return Encoding.UTF8.GetBytes(index.Replace("2026", "2016"));
         });
         var sidecar = Sdpp.SignDetached(Fx.Content, "example.org", "key1", Fx.KeyOf("mldsa87-detached"),
             witnessPointers: ["perma:AB12-CD34"]);
@@ -126,15 +128,11 @@ public class VectorConformance
             var ph = Sdpp.KeyFingerprint(pub);
             Assert.Equal(v.S("https_url"), Sdpp.HttpsKeyUrl(domain, selector, ph));
             Assert.Equal(v.S("https_body"), Sdpp.HttpsKeyFile(pub, domain, selector));
-            Assert.Equal(v.S("pub_url"), Sdpp.PublicKeyUrl(domain, selector, ph));
-            Assert.Equal(v.S("pub_body"), Sdpp.PublicKeyFile(pub, domain, selector));
-            foreach (var type in new[] { "https", "pub" })
-            {
-                var url = v.S(type + "_url");
-                var file = Sdpp.ValidateKeyFile(Encoding.UTF8.GetBytes(v.S(type + "_body")), domain, selector, alg, ph,
-                    url[(url.LastIndexOf('/') + 1)..]);
-                Assert.Equal(url, file.Url);
-            }
+            var url = v.S("https_url");
+            var file = Sdpp.ValidateKeyFile(Encoding.UTF8.GetBytes(v.S("https_body")), domain, selector, alg, ph,
+                url[(url.LastIndexOf('/') + 1)..]);
+            Assert.Equal(url, file.Url);
+            Assert.Equal(pub, Convert.FromBase64String(file.PublicKeyBase64!));
 
             var content = Convert.FromHexString(v.S("content_hex"));
             Assert.Equal(v.S("content_hash_base64"), Convert.ToBase64String(SHA512.HashData(content)));
@@ -301,7 +299,7 @@ public class NegativeConformance
     }
 }
 
-/// <summary>API.md "Conformance" 3: <c>sdpp-dns-assurance-cases-01.json</c>.</summary>
+/// <summary>API.md "Conformance" 3: <c>sdpp-dns-assurance-cases-02.json</c>.</summary>
 public class DnsConformance
 {
     [Fact]

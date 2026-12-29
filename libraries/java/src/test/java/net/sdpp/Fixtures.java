@@ -24,7 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 final class Fixtures {
     static final String PROTOCOL = "draft-lavista-sdpp-00";
     static final Path DIR = locate();
-    static final JsonNode V = read("sdpp-test-vectors-01.json");
+    static final JsonNode V = read("sdpp-test-vectors-02.json");
     /** The reference vector {@code mldsa87-detached} (example.org, selector key1). */
     static final JsonNode REF = vector("mldsa87-detached");
     static final String ALG = REF.get("algorithm").asText();
@@ -47,7 +47,7 @@ final class Fixtures {
             return Path.of(prop).toAbsolutePath();
         }
         for (Path p = Path.of("").toAbsolutePath(); p != null; p = p.getParent()) {
-            if (Files.isRegularFile(p.resolve("fixtures").resolve("sdpp-test-vectors-01.json"))) {
+            if (Files.isRegularFile(p.resolve("fixtures").resolve("sdpp-test-vectors-02.json"))) {
                 return p.resolve("fixtures");
             }
         }
@@ -62,7 +62,7 @@ final class Fixtures {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        assertEquals(name.equals("sdpp-witness-cases-02.json") ? "draft-lavista-sdpp-witness-03" : PROTOCOL,
+        assertEquals(name.equals("sdpp-witness-cases-03.json") ? "draft-lavista-sdpp-witness-05" : PROTOCOL,
                 node.path("protocol").asText(), name + ": protocol");
         assertFalse(node.path("description").asText().isEmpty(), name + ": description");
         assertTrue(node.path("caveat").asText().contains("TEST"), name + ": caveat");

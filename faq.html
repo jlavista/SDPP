@@ -22,7 +22,7 @@
         <h1>Frequently asked questions</h1>
         <p class="lede">Learn how to check which domain signed a file, see whether the signed content has changed, and sign files using your own domain.</p>
       </div>
-      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-05</code></a></p>
+      <p class="draft"><span>Proposed Internet-Draft</span><a href="./specifications.html#core"><code>draft-lavista-sdpp-06</code></a></p>
     </header>
     <div class="catalog-head">
       <h2>Browse by topic</h2>
@@ -157,7 +157,7 @@
         <details>
           <summary>Do I need DNSSEC or a website?</summary>
           <p>With DNSSEC, you can authorize your key through DNS alone. DNSSEC lets readers authenticate the key record cryptographically. No website or archive capture is required.</p>
-          <p>With unsigned DNS, you also need to serve the generated <code>.txt</code> record over HTTPS at its exact fingerprint-based URL, without redirects. Before signing, confirm that an independent <a href="#witnesses">key record witness</a> saved a matching copy. The <a href="./publishers.html#publish-key">publishing guide</a> explains which records go where.</p>
+          <p>With unsigned DNS, you also need to serve the generated <code>.json</code> file with the public key and its fingerprint over HTTPS at its exact fingerprint-based URL, without redirects. Before signing, confirm that an independent <a href="#witnesses">key record witness</a> saved a matching copy. The <a href="./publishers.html#publish-key">publishing guide</a> explains which records go where.</p>
         </details>
         <details>
           <summary>Can I sign a confidential document?</summary>
@@ -196,7 +196,7 @@
         </details>
         <details id="witnesses">
           <summary id="witnesses-title">What is a key record witness?</summary>
-          <p>A witness is a public archive that saved a copy of the publisher's key record. It provides dated evidence of what appeared at that exact web address. It cannot authorize a key or prove when a document was signed.</p>
+          <p>A witness saves a dated copy of the publisher's public JSON key record. An archive keeps the original. A signed witness adds its own signature to a copy. That signature identifies the witness, not the publisher. Neither kind of witness can authorize a key or prove when a document was signed.</p>
           <p><strong>Publishers with unsigned DNS</strong> must confirm at least one independent matching capture before using a key. Request a fresh capture after every record change. See <a href="./publishers.html#witnesses">how to save and check a record</a> and <a href="./cli.html#witness">how to troubleshoot archive lookups</a>.</p>
           <p><strong>Readers</strong> can get <strong>Verified (DNS + public record)</strong> as soon as one matching capture qualifies under the default policy. There is no waiting period. A new-key warning appears if the oldest match since the last conflict is less than 30 days old. That is the age of the evidence, not necessarily the key.</p>
           <p>If no usable copies are available, three matching DNS answers can still give <strong>Verified (DNS, 3 resolvers)</strong>. If the newest usable copy conflicts, even if another matches at the same time, the result is <strong>Unable to verify</strong>. Direct confirmation cannot override a conflict.</p>

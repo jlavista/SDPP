@@ -856,44 +856,43 @@ function suggestedDnsHost(domain, selector) {
   };
 }
 
-function wizHostGuide(host, { domain, httpsUrl, pubUrl }) {
-  const txtPath = new URL(httpsUrl).pathname.slice(1);
-  const pubPath = new URL(pubUrl).pathname.slice(1);
+function wizHostGuide(host, { domain, httpsUrl }) {
+  const path = new URL(httpsUrl).pathname;
   switch (host) {
     case 'static':
-      return { note: `For witnesses, put ${txtPath} in your published site folder. ${pubPath} is optional. On GitHub Pages, make sure an empty .nojekyll file sits at your site root (otherwise Jekyll skips dot-folders).` };
+      return { note: `For witnesses, put ${path.slice(1)} in your published site folder. On GitHub Pages, make sure an empty .nojekyll file sits at your site root (otherwise Jekyll skips dot-folders).` };
     case 'cf-netlify':
       return {
-        note: 'Place any public files under .well-known/sdpp/ in your output folder, and add a _headers file at the site root:',
+        note: 'Place the JSON file under .well-known/sdpp/ in your output folder, and add a _headers file at the site root:',
         title: '_headers (site root)',
-        snippet: '/.well-known/sdpp/*\n  Content-Type: text/plain; charset=utf-8\n  Access-Control-Allow-Origin: *',
+        snippet: `${path}\n  Content-Type: application/json\n  Access-Control-Allow-Origin: *`,
       };
     case 'azure':
       return {
-        note: 'Place any public files under .well-known/sdpp/ in your output folder, and add this route to staticwebapp.config.json:',
+        note: 'Place the JSON file under .well-known/sdpp/ in your output folder, and add this route to staticwebapp.config.json:',
         title: 'staticwebapp.config.json',
-        snippet: JSON.stringify({ routes: [{ route: '/.well-known/sdpp/*', headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Access-Control-Allow-Origin': '*' } }] }, null, 2),
+        snippet: JSON.stringify({ routes: [{ route: path, headers: { 'Content-Type': 'application/json', 'Access-Control-Allow-Origin': '*' } }] }, null, 2),
       };
     case 'nginx':
       return {
-        note: `Place any public files under .well-known/sdpp/ in your web root and add this block to your ${domain} server config:`,
+        note: `Place the JSON file under .well-known/sdpp/ in your web root and add this block to your ${domain} server config:`,
         title: 'nginx',
-        snippet: 'location ^~ /.well-known/sdpp/ {\n  default_type text/plain;\n  add_header Access-Control-Allow-Origin "*" always;\n}',
+        snippet: `location = ${path} {\n  types { application/json json; }\n  add_header Access-Control-Allow-Origin "*" always;\n}`,
       };
     case 'apache':
       return {
-        note: 'Upload any public files to .well-known/sdpp/ in your document root, and add a .htaccess file inside .well-known/sdpp/:',
+        note: 'Upload the JSON file to .well-known/sdpp/ in your document root, and add a .htaccess file inside .well-known/sdpp/:',
         title: '.well-known/sdpp/.htaccess',
-        snippet: 'ForceType text/plain\nHeader set Access-Control-Allow-Origin "*"',
+        snippet: `<Files "${path.split('/').at(-1)}">\n  ForceType application/json\n  Header set Access-Control-Allow-Origin "*"\n</Files>`,
       };
     case 'caddy':
       return {
-        note: `Place any public files under .well-known/sdpp/ in your site root and add this matcher to your ${domain} block:`,
+        note: `Place the JSON file under .well-known/sdpp/ in your site root and add this matcher to your ${domain} block:`,
         title: 'Caddyfile',
-        snippet: 'handle /.well-known/sdpp/* {\n  header Content-Type "text/plain; charset=utf-8"\n  header Access-Control-Allow-Origin "*"\n  file_server\n}',
+        snippet: `handle ${path} {\n  header Content-Type "application/json"\n  header Access-Control-Allow-Origin "*"\n  file_server\n}`,
       };
     default:
-      return { note: `For witnesses publish ${txtPath}. ${pubPath} is optional.` };
+      return { note: `For witnesses publish ${path}.` };
   }
 }
 
@@ -953,37 +952,33 @@ function wizPopulateOutputs() {
   // Step 3 header
   $('wiz-dns-owner').textContent = r.dnsName;
 
-  // Step 4: Website files
+  // Step 4: Website record
   const dnssec = wizState.dnsState === 'secure' && wizState.dnsMatched;
   $('wiz-4-dnssec').hidden = !dnssec;
   $('wiz-4-unsigned').hidden = dnssec;
   const httpsFile = r.files.find(f => f.role === 'record');
-  const pubFile = r.files.find(f => f.role === 'public');
-  $('wiz-4-dnssec-pub').textContent = pubFile.name;
+  $('wiz-4-dnssec-pub').textContent = httpsFile.name;
   const intro = $('wiz-4-intro');
   if (dnssec) {
     intro.replaceChildren('Your DNS is protected by DNSSEC. If you also want audit tools to find your public key, place ',
-      h('code', { text: pubFile.name }), ' inside ', h('code', { text: '.well-known/sdpp/' }), ':');
+      h('code', { text: httpsFile.name }), ' inside ', h('code', { text: '.well-known/sdpp/' }), ':');
   } else {
     intro.replaceChildren('For unsigned DNS, publish ',
       h('code', { text: httpsFile.name }), ' in ', h('code', { text: '.well-known/sdpp/' }),
-      ' at the root of your website. The .pub file is optional.');
+      ' at the root of your website.');
   }
   const txtNote = dnssec ? 'optional (DNSSEC is active)' : 'required for unsigned DNS';
   $('wiz-4-tree').textContent =
     `your-website-root/\n` +
     `└── .well-known/\n` +
     `    └── sdpp/\n` +
-    `        ├── ${httpsFile.name}   (${txtNote})\n` +
-    `        └── ${pubFile.name}   (optional public key)`;
+    `        └── ${httpsFile.name}   (${txtNote})`;
 
   const filesWrap = $('wiz-4-files');
   const lineBox = publishedFile('https-file', r.httpsUrl, httpsFile,
-    h('button', { type: 'button', class: 'copy-btn', onclick: () => copyText(r.httpsBody, 'Key record line') }, 'Copy'));
+    h('button', { type: 'button', class: 'copy-btn', onclick: () => copyText(r.httpsBody, 'JSON key record') }, 'Copy'));
   lineBox.append(h('pre', { text: r.httpsBody }));
-  const pubBox = publishedFile('pub-file', r.pubUrl, pubFile,
-    h('button', { type: 'button', class: 'copy-btn', onclick: () => copyText(r.pubBody, 'Public key') }, 'Copy'));
-  filesWrap.replaceChildren(lineBox, pubBox);
+  filesWrap.replaceChildren(lineBox);
 
   $('wiz-rev-url').textContent = r.httpsUrl;
   $('wiz-rev-line').textContent = r.revocation;
@@ -1025,17 +1020,17 @@ async function wizRunDnsCheck() {
     if (!chk.dns.state) {
       out.replaceChildren(card('invalid', 'Could not establish DNS agreement',
         h('p', { class: 'verdict-reason', text: chk.dns.summary })));
-      nextBtn.textContent = 'Continue to website files →';
+      nextBtn.textContent = 'Continue to website record →';
     } else if (!chk.dns.record) {
       out.replaceChildren(card('other', 'Not visible in DNS yet',
         h('p', { class: 'verdict-reason', text: `No TXT record was found at ${current.r.dnsName} yet. New DNS records usually take 1–5 minutes to appear.` }),
         h('p', { class: 'note' }, 'Double-check that your DNS Name is ', h('code', { text: shortHost }),
           ' (not ', h('code', { text: `${shortHost}.${current.r.domain}` }), ' twice), then click Check DNS again.')));
-      nextBtn.textContent = 'Continue to website files anyway →';
+      nextBtn.textContent = 'Continue to website record anyway →';
     } else if (chk.dns.state === 'indeterminate') {
       out.replaceChildren(card('invalid', 'DNSSEC validation problem',
         h('p', { class: 'verdict-reason', text: chk.dns.summary })));
-      nextBtn.textContent = 'Continue to website files →';
+      nextBtn.textContent = 'Continue to website record →';
     } else if (chk.not_after != null) {
       out.replaceChildren(card(chk.retired ? 'invalid' : 'other', chk.retired ? 'Retired — not ready' : 'Retirement scheduled',
         h('p', { class: 'verdict-reason', text: chk.retirement_warning }),
@@ -1057,7 +1052,7 @@ async function wizRunDnsCheck() {
     } else {
       current.dnsMatched = true;
       out.replaceChildren(card('verified', 'DNS record found and matches your key!',
-        h('p', { class: 'verdict-reason', text: `Three resolvers agree for ${current.r.domain}. To finish unsigned DNS setup, publish the matching .txt, then confirm a witness capture.` })));
+        h('p', { class: 'verdict-reason', text: `Three resolvers agree for ${current.r.domain}. To finish unsigned DNS setup, publish the matching .json file, then confirm a witness capture.` })));
       nextBtn.textContent = 'Next: Finish setup →';
     }
     wizPopulateOutputs();
@@ -1065,7 +1060,7 @@ async function wizRunDnsCheck() {
   } catch (err) {
     if (wizState !== current) return;
     out.replaceChildren(errorCard('Could not check DNS', err));
-    nextBtn.textContent = 'Continue to website files anyway →';
+    nextBtn.textContent = 'Continue to website record anyway →';
   } finally {
     btn.disabled = false;
   }
@@ -1095,8 +1090,7 @@ async function wizRunFinalVerify() {
         h('p', { class: 'verdict-reason', text: chk.summary }),
         facts(
           fact('DNS record', levelBadge(chk.dns.level), h('code', { text: chk.dns.name }), h('small', { text: chk.dns.summary })),
-          fact('HTTPS line', levelBadge(chk.https.level), h('code', { text: chk.https.url }), h('small', { text: chk.https.summary })),
-          fact('Public key', levelBadge(chk.pub.level), h('code', { text: chk.pub.url }), h('small', { text: chk.pub.summary })),
+          fact('HTTPS JSON', levelBadge(chk.https.level), h('code', { text: chk.https.url }), h('small', { text: chk.https.summary })),
           publicRecord(chk),
         ),
         h('div', { class: 'actions' },
@@ -1121,18 +1115,17 @@ async function wizExportToFolder(folder) {
   if (!wizState) return;
   const r = wizState.r;
   const httpsFile = r.files.find(f => f.role === 'record');
-  const pubFile = r.files.find(f => f.role === 'public');
   const out = $('wiz-export-result');
-  out.replaceChildren(busyCard('Saving website files…'));
+  out.replaceChildren(busyCard('Saving website record…'));
   try {
     const res = await api('/api/export-web-files', {
-      folder, domain: r.domain, selector: r.selector, ph: r.ph, txtId: httpsFile.id, pubId: pubFile.id,
+      folder, domain: r.domain, selector: r.selector, ph: r.ph, recordId: httpsFile.id,
     });
-    out.replaceChildren(card('verified', 'Website files saved',
+    out.replaceChildren(card('verified', 'Website record saved',
       h('p', { class: 'verdict-reason', text: `Saved in ${res.dir}. For unsigned DNS, confirm a matching witness capture before signing.` }),
       savedList(res.files)));
   } catch (err) {
-    out.replaceChildren(errorCard('Could not save website files', err));
+    out.replaceChildren(errorCard('Could not save website record', err));
   }
 }
 
@@ -1438,8 +1431,7 @@ function renderCheck(r) {
     h('p', { class: 'verdict-reason', text: r.summary }),
     facts(
       fact('DNS record', levelBadge(r.dns.level), h('code', { text: r.dns.name }), h('small', { text: r.dns.summary })),
-      fileFact('HTTPS line', r.https),
-      fileFact('Public key (optional)', r.pub),
+      fileFact('HTTPS JSON', r.https),
       publicRecord(r),
     ),
     registrationFacts(r.registrationRows),
@@ -1451,7 +1443,7 @@ function renderCheck(r) {
     r.revocation_record ? h('details', { class: 'details' }, h('summary', { text: 'How to revoke this key' }),
       h('p', { class: 'hint', text: 'If the key is lost or stolen, publish this record in DNS immediately. Update any website copy and request fresh captures. Never wait for an archive to revoke.' }),
       h('pre', { text: r.revocation_record }),
-      h('p', { text: `Keep the original ph: ${r.ph}. At ${r.https.url} publish:` }),
+      h('p', { text: `Keep the original ph: ${r.ph}. At ${r.https.url} publish this JSON with exactly one final LF:` }),
       h('pre', { text: r.https_revocation })) : null);
 }
 

@@ -15,6 +15,10 @@
   <main class="wrap" id="top" tabindex="-1">
     <article class="primer-copy">
       <h1>Changelog</h1>
+      <h2>28 December 2026 · Preview 10: one public JSON record per key</h2>
+      <p>Desktop and CLI <a href="./downloads.html#preview">0.7.0-preview.10</a> and libraries and integrations <a href="./downloads.html#libraries">0.4.0-preview.10</a> use one <a href="./specifications.html#core-publisher-files-and-filenames">JSON key record</a> with the public key and its full fingerprint. DNS TXT records, private keys and existing document signatures do not change.</p>
+      <p><strong>Publishers with unsigned DNS:</strong> serve the new <code>.json</code> file at the same filename stem and <a href="./publishers.html#witnesses">confirm a fresh archive capture</a>. Earlier captures of the <code>.txt</code> URL do not count. A new capture can qualify immediately but carries a recent-key warning for 30 days. DNSSEC publishers still need no website copy.</p>
+      <p>An archive saves the original bytes. A <a href="./specifications.html#witness-optional-signed-copies">signed witness</a> can add its own embedded signature to a copy. That signature identifies the witness, not the publisher. The pilot does not count toward the public-record result.</p>
       <h2>28 December 2026 · Preview 9: clearer checks for publishers and readers</h2>
       <p>Desktop and CLI <a href="./downloads.html#preview">0.7.0-preview.9</a> and libraries and integrations <a href="./downloads.html#libraries">0.4.0-preview.9</a> improve checks for selector reuse, key retirement and revocation. The <a href="./cli.html">CLI guide</a> explains the publication commands and their JSON results.</p>
       <p>Archive checks request the most recent captures and report when the history is truncated. See <a href="./publishers.html#witness-support">which archives each tool checks</a>. The <a href="./specifications.html">witness, evidence and embedded drafts</a> are now at revision -04. The core draft remains -05. Existing signatures and DNS records do not need to change.</p>

@@ -32,6 +32,12 @@ def run(req):
     if op == "export_key":
         key = keys.key_from_seed(bytes.fromhex(req["seed"]), req["algorithm"])
         return {"file": sdpp.export_private_key(key, req["domain"], req["selector"], req.get("passphrase"))}
+    if op == "publication":
+        info = sdpp.inspect_key_file(req["body"].encode("ascii"))
+        return {"url": sdpp.https_key_url(info.domain, info.selector, info.ph),
+                "active": sdpp.https_key_file(info.public_key, info.domain, info.selector),
+                "retired": sdpp.https_key_file(info.public_key, info.domain, info.selector, req["cutoff"]),
+                "revoked": sdpp.https_revocation_file(info.domain, info.selector, info.algorithm)}
     if op == "sign":
         key = keys.key_from_seed(bytes.fromhex(req["seed"]), req["algorithm"])
         result = sdpp.sign_file(b(req["data"]), req["domain"], req["selector"], key, embed=req.get("embed", True),

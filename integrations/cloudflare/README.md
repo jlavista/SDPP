@@ -4,20 +4,20 @@ Publish SDPP key records at the edge on a website fronted by Cloudflare.
 
 Because Cloudflare controls both DNS and edge routing, this package sets up:
 1. Your DNS TXT record (`<selector>._sdpp.<domain>`)
-2. An edge Worker serving `https://<domain>/.well-known/sdpp/<hash-stem>.txt` and optional `<hash-stem>.pub` with `Content-Type: text/plain; charset=utf-8` and `Access-Control-Allow-Origin: *` headers
+2. An edge Worker serving `https://<domain>/.well-known/sdpp/<hash-stem>.json` with `Content-Type: application/json` and `Access-Control-Allow-Origin: *` headers
 3. Passthrough for URLs outside `/.well-known/sdpp/` only. Unknown paths inside it return 404.
 
 No private keys are ever uploaded to Cloudflare. Keep your `.pem` private key offline or in your signing environment.
 
-**Prefer DNSSEC:** an authenticated TXT record is enough. **For unsigned DNS**, check that the exact HTTPS `<hash-stem>.txt` URL returns the corresponding labeled record without redirects. Request a [witness capture](https://sdpp.net/publishers.html#witnesses) separately and confirm a matching replay before signing. Refresh it after changes. The Worker does not submit URLs or authorize keys. Its CORS header lets a browser inspect the live file; archive replay depends on the archive's own headers.
+**Prefer DNSSEC:** an authenticated TXT record is enough. **For unsigned DNS**, check that the exact HTTPS `<hash-stem>.json` URL returns the matching JSON record without redirects. Request a [witness capture](https://sdpp.net/publishers.html#witnesses) separately and confirm a matching replay before signing. Refresh it after changes. The Worker does not submit URLs or authorize keys. Its CORS header lets a browser inspect the live file; archive replay depends on the archive's own headers.
 
-The DNS value remains `v=SDPP1; a=mldsa87; ph=…` at `key1._sdpp.example.org`. The website files carry the domain and selector. For example, this **test key only** has a website record at `https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt`:
+The DNS value remains `v=SDPP1; a=mldsa87; ph=…` at `key1._sdpp.example.org`. The website record at `https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.json` for the test key has this structure (abbreviated, not for deployment):
 
 ```text
-v=SDPP1; d=example.org; s=key1; a=mldsa87; ph=Mf8FkaJmZy+cj88HurikN3SG5CWS+weI1tqjLmdlaKkX9DBgNSgatU/XGm84+iRe448ueEjdNVzLqMSix2Reyg==
+{"v":"SDPP1","d":"example.org","s":"key1","a":"mldsa87","p":"...","ph":"..."}
 ```
 
-The matching `.pub` starts `v=SDPP1; d=example.org; s=key1; a=mldsa87; p=` followed by the canonical padded Base64 public key. The Worker emits one ASCII line with LF (512 bytes maximum for `.txt`, 4096 for `.pub`). SHA-512 covers only the raw FIPS 204 public key (2592 bytes for ML-DSA-87, 1952 for ML-DSA-65), not its encoding or labels. Standard padded Base64 of all 64 digest bytes is `ph`; the first 20 lowercase RFC 4648 Base32 symbols of the **same bytes**, grouped by fours with hyphens, form the stem. A filename is not proof: all 64 bytes, the algorithm and both labels must match.
+Keep the exact member order, no spaces or escapes and one final LF (4096 bytes maximum including LF). Both `p` and `ph` use standard padded Base64. SHA-512 covers only the raw FIPS 204 public key in `p` (2592 bytes for ML-DSA-87, 1952 for ML-DSA-65), not its encoding or labels. `ph` encodes all 64 digest bytes; the first 20 lowercase RFC 4648 Base32 symbols of the **same bytes**, grouped by fours with hyphens, form the stem. A filename is not proof: all 64 bytes, the algorithm and both labels must match.
 
 For offline inspection, import `inspectPublicFile` from `./src/worker.js` and pass the complete text to `await inspectPublicFile(text)`. It reconstructs the declared identity and URL without a filename or network request. The result always has `authorized: false`.
 
@@ -57,12 +57,11 @@ export CLOUDFLARE_API_TOKEN="your-scoped-token"
 node setup-cloudflare.mjs \
   --domain example.org \
   --selector key1 \
-  --txt ./gh7q-lenc-mzts-7hep-z4d3.txt \
-  --pub ./gh7q-lenc-mzts-7hep-z4d3.pub \
+  --json ./gh7q-lenc-mzts-7hep-z4d3.json \
   --dry-run
 ```
 
-Substitute your domain, selector and **own** labeled files. Neither a DNS line nor bare Base64 is a public file. The setup command derives the DNS value and both publication paths from the files, regardless of local names. Omit `--pub` when not publishing it. Remove `--dry-run` only after reviewing the plan; dry runs make no API requests and cannot check remote conflicts or recover a tombstone’s previous digest.
+Substitute your domain, selector and **own** publisher JSON file. Keep the original hash-based filename. The setup command verifies the record and derives the DNS TXT value and publication URL. Remove `--dry-run` only after reviewing the plan; dry runs make no API requests and cannot check remote conflicts or recover a tombstone’s previous digest.
 
 Use one Worker per domain. If two domain slugs coincide, give each its own `--script` name. The setup command reads existing Worker bindings and DNS records first, refuses a domain change or conflicting URL, and merges new selectors into `SDPP_KEYS`. A Worker configured manually with only `INLINE_KEYS` must be maintained manually; setup refuses to overwrite an unreadable binding.
 
@@ -70,7 +69,7 @@ Use one Worker per domain. If two domain slugs coincide, give each its own `--sc
 
 ## Option C — Deploy with Wrangler
 
-Edit `wrangler.toml` with your domain and the full `keysMap` JSON from a dry run. Each selector maps to `{d, s, ph, txt, pub}`: original canonical domain, DNS selector, full original digest, labeled website line and labeled public key line (or an empty string). Store lines without terminators; the Worker adds LF. Then run:
+Edit `wrangler.toml` with your domain and the full `keysMap` JSON from a dry run. Each selector maps to `{d, s, ph, json}`: original canonical domain, DNS selector, full original digest and the JSON line stored as a string without its final LF. The Worker appends LF. Preserve all previous entries when adding a key. Then run:
 
 ```bash
 npx wrangler deploy
@@ -80,7 +79,9 @@ npx wrangler deploy
 
 `SDPP_KEYS` supports multiple selectors simultaneously. Add a fresh key under a fresh selector alongside the old one. The same key cannot be labeled for two selectors on one domain, and even distinct digests may not share a path. This also applies to retired and revoked keys. Manual deployments must preserve these bindings too.
 
-Keep a private list of every selector and full digest. A retirement cutoff (`; na=<unix-seconds>`) can be set once in both the DNS and website records. To revoke, revoke in DNS immediately, then supply the labeled `.txt` with the same `d`, `s` and algorithm but empty `ph=` and no `na`. Omit `--pub`. The Worker retains the prior full `ph` in its binding, serves the tombstone at the same URL and removes the `.pub`. A tombstone alone has no derivable filename. For unsigned DNS, request a fresh [witness capture](https://sdpp.net/publishers.html#witnesses) after every change. Surviving files alone never establish past authorization.
+Keep a private list of every selector and full digest. Set retirement once: append `; na=<unix-seconds>` in DNS and add the same integer as the final JSON member `na`. To revoke, set empty `ph=` in DNS immediately, then supply the JSON record with the original `d`, `s` and `a`, empty `"ph":""` and no `p` or `na`. The Worker retains the original digest and serves the tombstone at the same URL. A tombstone alone has no derivable filename.
+
+Older bindings with a verified public key or tombstone are converted to JSON. If only a fingerprint was stored, the selector and path remain reserved but return 404 until you supply matching JSON with the original public key. The Worker no longer serves the old two-file paths. Update or retire any separate static copies during lifecycle changes. For unsigned DNS, request a fresh [witness capture](https://sdpp.net/publishers.html#witnesses) of the JSON URL after upgrading or changing a record. Captures at other URLs do not count.
 
 ## License
 

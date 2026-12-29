@@ -30,7 +30,7 @@ final class Core {
     static final int MAX_DATA = 1048576;
     static final int MAX_SOURCE = 2048;
     static final int MAX_LOOKUPS = 16;
-    static final int MAX_HTTPS_KEY_FILE = 512;
+    static final int MAX_HTTPS_KEY_FILE = 4096;
     static final long MAX_TIME = 253402300799L;
     static final Pattern LABEL = Pattern.compile("[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?");
     // Base64 fields are matched loosely here and then checked against the strict ABNF without backtracking.
@@ -610,17 +610,18 @@ final class Core {
         return sha512(publicKey);
     }
 
-    /** The common DNS and labelled HTTPS fields, including an optional retirement cutoff. */
+    static void checkNotAfter(Long notAfter) {
+        if (notAfter != null && (notAfter < 0 || notAfter > MAX_TIME)) {
+            throw new IllegalArgumentException("na is a Unix time from 0 to " + MAX_TIME);
+        }
+    }
+
+    /** The DNS fields, including an optional retirement cutoff. */
     static String keyRecordFields(byte[] publicKey, Long notAfter) {
         MlDsa.Alg a = publicKeyAlg(publicKey);
         String line = "a=" + a.name() + "; ph=" + b64(keyDigest(publicKey));
-        if (notAfter == null) {
-            return line;
-        }
-        if (notAfter < 0 || notAfter > MAX_TIME) {
-            throw new IllegalArgumentException("na is a Unix time from 0 to " + MAX_TIME);
-        }
-        return line + "; na=" + notAfter;
+        checkNotAfter(notAfter);
+        return notAfter == null ? line : line + "; na=" + notAfter;
     }
 
     static MlDsa.Alg publicKeyAlg(byte[] publicKey) {
@@ -960,7 +961,8 @@ final class Core {
         String retired = retired(record, binding, key, validate);
         if (retired != null) return new String[]{Sdpp.UNABLE_TO_VERIFY, retired};
         if (secure) return new String[]{Sdpp.VERIFIED_DNSSEC, "Enclosed key matches the DNSSEC-authenticated key record"};
-        var expected = new PublishedKey(record.domain(), record.selector(), record.algorithm(), b64(digest), key.notAfter(), null);
+        var expected = new PublishedKey(record.domain(), record.selector(), record.algorithm(), b64(digest),
+                key.notAfter(), b64(record.publicKey()));
         if (!options.witness().ids().isEmpty()) {
             var result = lk.publicRecord = Witness.check(record, expected, options.witness());
             if (result.conflict() != null) return new String[]{Sdpp.UNABLE_TO_VERIFY,
@@ -987,6 +989,7 @@ final class Core {
         try {
             var actual = PublishedKey.parse(body, PublishedKey.Source.CONFIRMATION);
             actual.check(expected.domain(), expected.selector(), expected.algorithm(), expected.ph(), expected.filename());
+            if (!actual.publicKeyBase64().equals(expected.publicKeyBase64())) return "Publisher HTTPS public key mismatch";
             return java.util.Objects.equals(actual.notAfter(), expected.notAfter()) ? "" : "Publisher HTTPS retirement cutoff mismatch";
         } catch (SdppException e) {
             return e.getMessage();

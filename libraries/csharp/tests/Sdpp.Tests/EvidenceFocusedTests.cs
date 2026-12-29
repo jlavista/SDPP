@@ -88,9 +88,9 @@ public class FocusedKeyRecordCutoff
         var https = Fx.Ref.S("https_body").TrimEnd('\n');
         Assert.Equal(https + "\n", Sdpp.HttpsKeyFile(pub, "example.org", "key1"));
         Assert.Equal(plain + "; na=1800468000", Sdpp.DnsTxtRecord(pub, 1800468000));
-        Assert.Equal(https + "; na=1800468000\n", Sdpp.HttpsKeyFile(pub, "example.org", "key1", 1800468000));
+        Assert.Equal(https.Replace("}", ",\"na\":1800468000}\n"), Sdpp.HttpsKeyFile(pub, "example.org", "key1", 1800468000));
         Assert.Equal(plain + "; na=0", Sdpp.DnsTxtRecord(pub, 0));
-        Assert.Equal(https + "; na=253402300799\n", Sdpp.HttpsKeyFile(pub, "example.org", "key1", 253402300799));
+        Assert.Equal(https.Replace("}", ",\"na\":253402300799}\n"), Sdpp.HttpsKeyFile(pub, "example.org", "key1", 253402300799));
         foreach (var bad in new[] { -1L, 253402300800L, long.MinValue, long.MaxValue })
         {
             Assert.ThrowsAny<SdppException>(() => Sdpp.DnsTxtRecord(pub, bad));
@@ -145,17 +145,17 @@ public class FocusedKeyRecordCutoff
 
 public class FocusedHttpsKeyFetch
 {
-    private const string Key1 = "/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt";
+    private const string Key1 = "/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.json";
 
     /// <summary>One publisher response.</summary>
-    private sealed record Reply(int Status, byte[] Body, string? Type = "text/plain", string? Location = null, string? ContentEncoding = null);
+    private sealed record Reply(int Status, byte[] Body, string? Type = "application/json", string? Location = null, string? ContentEncoding = null);
 
     private static Reply Moved(int status, string location) => new(status, Array.Empty<byte>(), null, location);
 
     /// <summary>
     /// A fake publisher: example.org resolves to 9.9.9.9 and www.example.org to 9.9.9.10 unless <c>Addresses</c> says
     /// otherwise. Every request must reach an address of its own host, by HTTPS on the default port, for
-    /// <c>Path</c> without a query or credentials, asking for text/plain; a host without a route or an address in
+    /// <c>Path</c> without a query or credentials, asking for application/json; a host without a route or an address in
     /// <c>Down</c> refuses the connection.
     /// </summary>
     private sealed class Publisher
@@ -180,7 +180,7 @@ public class FocusedHttpsKeyFetch
             var uri = request.RequestUri!;
             Assert.Contains(ip, Resolve(uri.Host));
             Assert.Equal(("https", 443, Path, ""), (uri.Scheme, uri.Port, uri.AbsolutePath, uri.Query));
-            Assert.Contains(request.Headers.Accept, a => a.MediaType == "text/plain");
+            Assert.Contains(request.Headers.Accept, a => a.MediaType == "application/json");
             Assert.False(request.Headers.Contains("Cookie"));
             Assert.Null(request.Headers.Authorization);
             Assert.Null(request.Headers.Referrer);
@@ -211,14 +211,16 @@ public class FocusedHttpsKeyFetch
         var moved = new Publisher
         {
             Path = Key1,
-            Routes = { ["example.org"] = Moved(307, "https://www.example.org" + Key1), ["www.example.org"] = new(200, line) },
+            Routes = { ["example.org"] = Moved(307, "https://www.example.org" + Key1), ["www.example.org"] = new(200, line, "application/json; charset=utf-8") },
         };
         Assert.Equal(line, Doh.FetchHttpsKey("example.org", "key1", ph, moved.Net));
         Assert.Equal(new[] { "example.org", "www.example.org" }, moved.Seen);
 
-        var full = new byte[512];
+        var legacy = new Publisher { Path = Key1, Routes = { ["example.org"] = new(200, line, "text/plain") } };
+        Assert.Throws<SdppDiscoveryException>(() => Doh.FetchHttpsKey("example.org", "key1", ph, legacy.Net));
+        var full = new byte[4096];
         Assert.Equal(full, Doh.FetchHttpsKey("example.org", "key1", ph, new Publisher { Path = Key1, Routes = { ["example.org"] = new(200, full) } }.Net));
-        var over = new Publisher { Path = Key1, Routes = { ["example.org"] = new(200, new byte[513]) } };
+        var over = new Publisher { Path = Key1, Routes = { ["example.org"] = new(200, new byte[4097]) } };
         Assert.Contains("size or time", Assert.Throws<SdppDiscoveryException>(() => Doh.FetchHttpsKey("example.org", "key1", ph, over.Net)).Message);
         var wrongPath = new Publisher { Path = Key1, Routes = { ["example.org"] = Moved(301, "https://www.example.org" + Key1.Replace("gh7q", "gh7r")) } };
         Assert.Contains("not allowed", Assert.Throws<SdppDiscoveryException>(() => Doh.FetchHttpsKey("example.org", "key1", ph, wrongPath.Net)).Message);

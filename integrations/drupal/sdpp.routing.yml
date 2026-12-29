@@ -1,18 +1,7 @@
-sdpp.well_known_txt:
-  path: '/.well-known/sdpp/{stem}.txt'
+sdpp.well_known_json:
+  path: '/.well-known/sdpp/{stem}.json'
   defaults:
-    _controller: '\Drupal\sdpp\Controller\WellKnownController::serveTxt'
-  methods: [GET, HEAD, OPTIONS]
-  requirements:
-    _access: 'TRUE'
-    stem: '[a-z2-7]{4}(?:-[a-z2-7]{4}){4}'
-  options:
-    no_cache: FALSE
-
-sdpp.well_known_pub:
-  path: '/.well-known/sdpp/{stem}.pub'
-  defaults:
-    _controller: '\Drupal\sdpp\Controller\WellKnownController::servePub'
+    _controller: '\Drupal\sdpp\Controller\WellKnownController::serve'
   methods: [GET, HEAD, OPTIONS]
   requirements:
     _access: 'TRUE'

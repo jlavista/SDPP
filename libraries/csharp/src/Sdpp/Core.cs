@@ -23,7 +23,7 @@ internal static class Core
     public const int MaxData = 1048576;
     public const int MaxSource = 2048;
     public const int MaxLookups = 16;
-    public const int MaxHttpsBody = 512;
+    public const int MaxHttpsBody = 4096;
     public const long MaxTime = 253402300799;
     public const string Detached = "detached";
 
@@ -290,13 +290,17 @@ internal static class Core
         string binding, bool deterministic, IReadOnlyList<string>? witnessPointers = null) =>
         B.Cat(SignLine(digest, key, domain, selector, time, source, binding, deterministic, witnessPointers), new byte[] { 10 });
 
-    /// <summary>The common DNS and labelled HTTPS fields, including an optional retirement cutoff.</summary>
+    public static void CheckNotAfter(long? notAfter)
+    {
+        if (notAfter < 0 || notAfter > MaxTime) throw new SdppException($"na is a Unix time from 0 to {MaxTime}");
+    }
+
+    /// <summary>The DNS fields, including an optional retirement cutoff.</summary>
     public static string KeyRecordFields(byte[] publicKey, long? notAfter)
     {
         var line = $"a={Alg.ForPublicKey(publicKey).Name}; ph={B64(KeyDigest(publicKey))}";
-        if (notAfter is null) return line;
-        if (notAfter < 0 || notAfter > MaxTime) throw new SdppException($"na is a Unix time from 0 to {MaxTime}");
-        return $"{line}; na={notAfter.Value.ToString(CultureInfo.InvariantCulture)}";
+        CheckNotAfter(notAfter);
+        return notAfter is null ? line : $"{line}; na={notAfter.Value.ToString(CultureInfo.InvariantCulture)}";
     }
 
     /// <summary>A TXT value that claims to be a key record: <c>v=SDPP1</c> followed by <c>;</c> or the end of the value.</summary>
@@ -556,7 +560,7 @@ internal static class Core
             var retired = Retired(record, binding, key.NotAfter);
             if (retired is not null) return (UnableToVerify, retired);
             if (secure) return (VerifiedDnssec, "Enclosed key matches the DNSSEC-authenticated key record");
-            var expected = new PublishedKey(record.Domain, record.Selector, record.Algorithm, B64(digest), key.NotAfter, null);
+            var expected = new PublishedKey(record.Domain, record.Selector, record.Algorithm, B64(digest), key.NotAfter, B64(record.PublicKey));
             if (Witness.Ids?.Count != 0)
             {
                 var result = lookup.PublicRecord = KeyWitness.Check(record, expected, Witness);
@@ -584,6 +588,7 @@ internal static class Core
             {
                 var actual = PublishedKey.Parse(body, PublishedKey.Source.Confirmation);
                 actual.Check(expected.Domain, expected.Selector, expected.Algorithm, expected.Ph, expected.Filename!);
+                if (actual.PublicKeyBase64 != expected.PublicKeyBase64) return "Publisher HTTPS public key mismatch";
                 return actual.NotAfter == expected.NotAfter ? null : "Publisher HTTPS retirement cutoff mismatch";
             }
             catch (SdppException ex) { return ex.Message; }

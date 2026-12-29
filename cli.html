@@ -60,7 +60,7 @@ sdpp --help</code></pre>
           <ol>
             <li><strong>Create a key.</strong> Choose a passphrase when asked:
               <pre><code>sdpp keygen --domain example.org --selector press1</code></pre>
-              This writes <code>press1.pem</code> (encrypted private key), plus <code>&lt;stem&gt;.txt</code> and <code>&lt;stem&gt;.pub</code>. Both public filenames use the same key fingerprint prefix.</li>
+              This writes <code>press1.pem</code> (encrypted private key), and <code>&lt;stem&gt;.json</code>, the public record named for the key fingerprint.</li>
             <li><strong>Publish the key.</strong> Use DNSSEC if available. Add a TXT record named <code>press1._sdpp.example.org</code> with the DNS value printed by the command; it starts with <code>v=SDPP1; a=mldsa87; ph=</code>. With unsigned DNS, serve the labeled <code>.txt</code> under <code>https://example.org/.well-known/sdpp/</code> with its generated name and <a href="#witness">confirm a witness capture</a>. Then check it:
               <pre><code>sdpp check-domain example.org press1</code></pre></li>
             <li><strong>Sign a file.</strong> The key file supplies the domain and selector. The signature goes inside the PDF. The tool also requests a timestamp. You can send the signed copy privately:
@@ -79,7 +79,7 @@ sdpp --help</code></pre>
             <dt><code>--domain</code></dt><dd>The domain readers will see as the signer, for example <code>example.org</code>. It is written into the private key file.</dd>
             <dt><code>--selector</code></dt><dd>A short name for this key (letters, digits, hyphens), for example <code>press1</code>. It is also written into the private key file. Use a new selector for each new key.</dd>
             <dt><code>--alg</code></dt><dd><code>mldsa87</code> (ML-DSA-87, the default) or <code>mldsa65</code> (ML-DSA-65). Both are post-quantum. ML-DSA-65 makes smaller signatures: each adds about 7.2&nbsp;KB to a file instead of about 9.8&nbsp;KB, before timestamps.</dd>
-            <dt><code>--out-dir</code></dt><dd>The folder for the three files (default: the current folder).</dd>
+            <dt><code>--out-dir</code></dt><dd>The folder for the private key and public JSON record (default: the current folder).</dd>
             <dt><code>--key</code></dt><dd>Where to write the private key (default: <code>SELECTOR.pem</code> in that folder).</dd>
             <dt><code>--passphrase-env</code></dt><dd>Read the passphrase from this environment variable instead of asking twice.</dd>
             <dt><code>--insecure-plaintext</code></dt><dd>Write the private key unencrypted. Only for tests and throwaway keys.</dd>
@@ -90,9 +90,9 @@ SDPP-Selector: press1
 
 -----BEGIN ENCRYPTED PRIVATE KEY-----
 &hellip;</code></pre>
-          <p>The signing commands read the domain and selector from these lines. The passphrase protects the key, not these lines. Keep the file private. The public <code>.txt</code> includes the domain and selector before the algorithm and full fingerprint. The optional <code>.pub</code> contains the same labels and the full public key. Both names use the first 100 bits of the key digest in lowercase Base32, grouped in fours.</p>
+          <p>The signing commands read the domain and selector from these lines. The passphrase protects the key, not these lines. Keep the file private. The public <code>.json</code> includes the domain, selector, algorithm, public key and full fingerprint. Its filename uses the first 100 bits of the key digest in lowercase Base32, grouped in fours.</p>
           <p>Inspect a renamed public file offline, or explicitly contact the publisher using the original fingerprint. Neither action establishes authorization.</p>
-          <pre><code>sdpp inspect-key download.txt
+          <pre><code>sdpp inspect-key download.json
 sdpp lookup-key --domain example.org --selector press1 --ph &lt;full-Base64-fingerprint&gt;
 sdpp lookup-key --record signed.pdf</code></pre>
           <p>Use <code>--record</code> alone with one signed file or sidecar. The tool checks the single signature and, for an embedded signature, the signed content before using its domain, selector and public key for the HTTPS request. A sidecar alone cannot check the document bytes. The publisher can see your address, the request time and the fingerprint prefix. A revocation marker at the requested URL is not confirmation of live DNS revocation.</p>
@@ -218,7 +218,7 @@ Domain age is informational: it never changes the results above.</code></pre>
         </section>
         <section>
           <h2 id="witness" tabindex="-1"><code>sdpp witness</code>: save and check a public key record</h2>
-          <p>Use one command per selector. <code>status</code> compares selected archives with the expected labeled record without visiting the publisher. <code>save</code> first visits the exact <code>https://DOMAIN/.well-known/sdpp/STEM.txt</code> URL and checks it without a redirect. By default it prints manual links, not capture receipts. Keep the full fingerprint: after revocation use <code>--ph</code> with that original value to locate the tombstone.</p>
+          <p>Use one command per selector. <code>status</code> compares selected archives with the expected labeled record without visiting the publisher. <code>save</code> first visits the exact <code>https://DOMAIN/.well-known/sdpp/STEM.json</code> URL and checks it without a redirect. By default it prints manual links, not capture receipts. Keep the full fingerprint: after revocation use <code>--ph</code> with that original value to locate the tombstone.</p>
           <pre><code>sdpp witness save --domain example.org --selector press1
         sdpp witness save --domain example.org --selector press1 --witness ia --confirm
         sdpp witness save --domain example.org --selector press1 --witness perma --pointer perma:AB12-CD34
@@ -234,7 +234,7 @@ Domain age is informational: it never changes the results above.</code></pre>
         <section>
           <h2 id="check-domain" tabindex="-1"><code>sdpp check-domain</code>: test your key setup</h2>
           <pre><code>sdpp check-domain DOMAIN SELECTOR [--resolver cloudflare|google|quad9|dnssb] [--no-witness] [--json]</code></pre>
-          <p>This publisher diagnostic checks DNS and the public website files. <strong>Ready (DNSSEC)</strong> needs no website copy. With unsigned DNS, <strong>Ready (DNS + public record)</strong> requires three matching answers, the matching labeled <code>.txt</code> line and a confirmed witness capture. A scheduled retirement shows the cutoff. Once it passes, the key is retired, not ready for new signatures. Earlier signatures need a trusted timestamp establishing that they existed by the cutoff.</p>
+          <p>This publisher diagnostic checks DNS and the public JSON file. <strong>Ready (DNSSEC)</strong> needs no website copy. With unsigned DNS, <strong>Ready (DNS + public record)</strong> requires three matching answers, the matching <code>.json</code> record and a confirmed witness capture. A scheduled retirement shows the cutoff. Once it passes, the key is retired, not ready for new signatures. Earlier signatures need a trusted timestamp establishing that they existed by the cutoff.</p>
           <p>Use <code>--no-witness</code> to skip archive lookups. This still visits the site and cannot confirm unsigned DNS setup. To compare DNS with archives without visiting the publisher, use <code>sdpp witness status</code>.</p>
           <p>The standalone program looks up domain registration over RDAP, contacting <code>data.iana.org</code> and the registry. Domain age is informational. With <code>--json</code>, see <code>registration</code>.</p>
         </section>

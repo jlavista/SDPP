@@ -8,6 +8,7 @@
 // Steps marked "network; soft" need the internet (DNS over HTTPS, timestamp authorities) and only
 // print a note when it is unavailable; every other step works offline.
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync, readdirSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -85,7 +86,7 @@ try {
     await page.screenshot({ path: join(shots, '0-verify-start.png'), fullPage: true });
   });
 
-  await step('setup wizard: generate ML-DSA-87 key, check DNS values and export website files', async () => {
+  await step('setup wizard: generate ML-DSA-87 key, check DNS values and export website JSON', async () => {
     await page.getByRole('tab', { name: 'Keys' }).click();
     assert.ok(await page.locator('#keys-mode-wizard').isChecked(), 'Setup wizard is the default Keys mode');
     await page.locator('#kg-domain').fill('example.com');
@@ -97,19 +98,19 @@ try {
     await result.waitFor({ timeout: 30000 });
     await assertText(result, 'Key created');
     await assertText(result, algLabel);
-    assert.equal(await result.locator('.saved-list li').count(), 3);
+    assert.equal(await result.locator('.saved-list li').count(), 2);
     const keys = join(home, 'sdpp-keys');
     const keyFile = join(keys, 'press1.pem');
     assert.match(readFileSync(keyFile, 'utf8'),
       /^SDPP-Domain: example\.com\nSDPP-Selector: press1\n\n-----BEGIN ENCRYPTED PRIVATE KEY-----\n/);
-    const txtName = readdirSync(keys).find(name => name.endsWith('.txt'));
-    assert.match(txtName, /^[a-z2-7]{4}(-[a-z2-7]{4}){4}\.txt$/);
-    const pubName = txtName.replace('.txt', '.pub');
-    const line = readFileSync(join(keys, txtName), 'utf8');
-    assert.match(line, /^v=SDPP1; d=example\.com; s=press1; a=mldsa87; ph=[A-Za-z0-9+/]{86}==\n$/);
-    const pub = readFileSync(join(keys, pubName), 'utf8');
-    assert.match(pub, /^v=SDPP1; d=example\.com; s=press1; a=mldsa87; p=[A-Za-z0-9+/]{3456}\n$/);
-    results.url = `https://example.com/.well-known/sdpp/${txtName}`;
+    const recordName = readdirSync(keys).find(name => name.endsWith('.json'));
+    assert.match(recordName, /^[a-z2-7]{4}(-[a-z2-7]{4}){4}\.json$/);
+    const line = readFileSync(join(keys, recordName), 'utf8');
+    const { p, ph } = JSON.parse(line);
+    assert.equal(line, `{"v":"SDPP1","d":"example.com","s":"press1","a":"mldsa87","p":"${p}","ph":"${ph}"}\n`);
+    assert.match(p, /^[A-Za-z0-9+/]{3456}$/);
+    assert.equal(ph, createHash('sha512').update(Buffer.from(p, 'base64')).digest('base64'));
+    results.url = `https://example.com/.well-known/sdpp/${recordName}`;
     results.key = keyFile;
     await page.screenshot({ path: join(shots, '1-keys.png'), fullPage: true });
 
@@ -119,7 +120,7 @@ try {
     await assertText(page.locator('#wiz-host-short'), 'press1._sdpp');
     await assertText(page.locator('#wiz-host-full'), 'press1._sdpp.example.com');
     results.txt = (await page.locator('#wiz-txt-val').textContent()).trim();
-    assert.equal(`${results.txt}\n`, line.replace('d=example.com; s=press1; ', ''));
+    assert.equal(results.txt, `v=SDPP1; a=mldsa87; ph=${ph}`);
     await page.screenshot({ path: join(shots, '1a-wizard-dns.png'), fullPage: true });
 
     const checks = [];
@@ -129,7 +130,7 @@ try {
       const dns = { name: 'press1._sdpp.example.com', state: 'insecure', level: 'ok', record: results.txt };
       const file = { url: results.url, level: 'ok', summary: 'Matches DNS' };
       await route.fulfill({ json: req.dnsOnly ? { dns } : {
-        domain: req.domain, selector: req.selector, dns, ready: !req.noWitness, https: file, pub: file,
+        domain: req.domain, selector: req.selector, dns, ready: !req.noWitness, https: file,
         kind: req.noWitness ? 'other' : 'verified', registrationRows: [],
         summary: req.noWitness ? 'Witness check skipped.' : 'Matching website record and capture.',
       } });
@@ -139,6 +140,12 @@ try {
     assert.equal(checks[0].dnsOnly, true);
     await page.locator('#wiz-3-next').click();
     await page.locator('#wiz-step-4').waitFor();
+    assert.equal(await page.locator('#https-file pre').textContent(), line);
+    for (const host of ['cf-netlify', 'azure', 'nginx', 'apache', 'caddy']) {
+      await page.locator('#wiz-4-host').selectOption(host);
+      await assertText(page.locator('#wiz-4-host-code'), 'application/json');
+      await assertText(page.locator('#wiz-4-host-code'), recordName);
+    }
     await assertText(page.locator('#wiz-4-unsigned'), 'confirm a matching replay');
     assert.ok(await page.locator('#wiz-witnesses').isChecked());
     await page.locator('#wiz-witnesses').uncheck();
@@ -159,16 +166,16 @@ try {
     await page.locator('#wiz-export-folder').fill(siteRoot);
     await page.locator('#wiz-export-go').click();
     await page.locator('#wiz-export-result .verdict-card[data-kind=verified]').waitFor({ timeout: 15000 });
-    assert.equal(readFileSync(join(siteRoot, '.well-known', 'sdpp', txtName), 'utf8'), line);
-    assert.equal(readFileSync(join(siteRoot, '.well-known', 'sdpp', pubName), 'utf8'), pub);
+    assert.deepEqual(readdirSync(join(siteRoot, '.well-known', 'sdpp')), [recordName]);
+    assert.equal(readFileSync(join(siteRoot, '.well-known', 'sdpp', recordName), 'utf8'), line);
     await page.screenshot({ path: join(shots, '1c-wizard-files.png'), fullPage: true });
     await page.locator('#keys-mode-check').check();
-    await page.locator('#inspect-key-file').setInputFiles({ name: 'download.txt', mimeType: 'text/plain', buffer: Buffer.from(line) });
+    await page.locator('#inspect-key-file').setInputFiles({ name: 'download.json', mimeType: 'application/json', buffer: Buffer.from(line) });
     await page.locator('#inspect-key-form button').click();
     await assertText(page.locator('#inspect-key-result'), results.url);
     await assertText(page.locator('#inspect-key-result'), 'unverified');
-    await page.locator('#inspect-key-file').setInputFiles({ name: 'download.txt', mimeType: 'text/plain',
-      buffer: Buffer.from('v=SDPP1; d=example.com; s=press1; a=mldsa87; ph=\n') });
+    await page.locator('#inspect-key-file').setInputFiles({ name: 'download.json', mimeType: 'application/json',
+      buffer: Buffer.from('{"v":"SDPP1","d":"example.com","s":"press1","a":"mldsa87","ph":""}\n') });
     await page.locator('#inspect-key-form button').click();
     await assertText(page.locator('#inspect-key-result'), 'Revoked file');
     await assertText(page.locator('#inspect-key-result'), 'unknown without the original fingerprint');
@@ -185,7 +192,7 @@ try {
         kind: retired ? 'invalid' : 'verified', verdict: retired ? 'Not ready' : 'Ready (DNSSEC)',
         summary: 'A trusted RFC 3161 timestamp is required.',
         dns: { name: 'press1._sdpp.example.com', record: results.txt, level: retired ? 'error' : 'warning' },
-        https: file, pub: file, registrationRows: [],
+        https: file, registrationRows: [],
       } }));
       await page.locator('#check-btn').click();
       await assertText(result, retired ? 'Retired — not ready' : 'Retirement scheduled');

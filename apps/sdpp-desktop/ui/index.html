@@ -213,7 +213,7 @@
               <div class="field"><label for="kg-pass">Passphrase <span>(8+ characters)</span></label><input id="kg-pass" type="password" autocomplete="new-password"></div>
               <div class="field"><label for="kg-pass2">Repeat passphrase</label><input id="kg-pass2" type="password" autocomplete="new-password"></div>
             </div>
-            <p class="hint">Saved in <code id="kg-dir">your sdpp-keys folder</code>: your encrypted private key (<code>.pem</code> &mdash; keep secret!) and two public files (<code>.txt</code> and <code>.pub</code>).</p>
+            <p class="hint">Saved in <code id="kg-dir">your sdpp-keys folder</code>: your encrypted private key (<code>.pem</code> &mdash; keep secret!) and one public JSON record (<code>.json</code>).</p>
             <details class="options">
               <summary>More options (algorithm)</summary>
               <div class="options-body">
@@ -303,32 +303,32 @@
           </div>
           <div class="wiz-nav">
             <button type="button" id="wiz-3-back">&larr; Back to DNS values</button>
-            <button type="button" class="primary" id="wiz-3-next">Next: Website files &rarr;</button>
+            <button type="button" class="primary" id="wiz-3-next">Next: Website record &rarr;</button>
           </div>
         </div>
 
-        <!-- Step 4: Website files & verify -->
+        <!-- Step 4: Website record & verify -->
         <div class="card wiz-panel" id="wiz-step-4" hidden>
           <h2 id="wiz-h4" tabindex="-1">4. Finish publishing and check your setup</h2>
           <p class="hint" id="wiz-4-intro"></p>
-          <p class="hint">For witnesses, serve the labeled record below as <code>text/plain</code> with HTTP 200, no redirect and at most one final LF. Browser checks of your site also need <code>Access-Control-Allow-Origin: *</code>. That header is not needed for an archive to capture the file.</p>
+          <p class="hint">Serve the downloaded file unchanged as <code>application/json</code> with HTTP 200 and no redirect. Keep exactly one final LF, not CRLF (4096 bytes maximum). Browser checks also need <code>Access-Control-Allow-Origin: *</code>; archive captures do not.</p>
 
           <div class="note wiz-dnssec-note" id="wiz-4-dnssec" hidden>
-            <strong>Good news: your domain uses DNSSEC.</strong> Verifiers already trust your DNS record directly, so website files are optional. You can still publish <code id="wiz-4-dnssec-pub"></code> below if you want audit tools to find your public key.
+            <strong>Good news: your domain uses DNSSEC.</strong> Verifiers already trust your DNS record directly. Publishing <code id="wiz-4-dnssec-pub"></code> is optional.
           </div>
 
           <div class="code-box">
-            <div class="code-head"><strong>Where the files go on your website</strong></div>
+            <div class="code-head"><strong>Where the file goes on your website</strong></div>
             <pre id="wiz-4-tree"></pre>
           </div>
 
           <div class="wiz-export-box">
-            <h3>Save the .txt and .pub files into your website folder</h3>
-            <p class="hint">Pick your website&rsquo;s root folder to save the two public files under <code>.well-known/sdpp/</code>.</p>
+            <h3>Save the JSON file into your website folder</h3>
+            <p class="hint">Pick your website&rsquo;s root folder to save the public record under <code>.well-known/sdpp/</code>.</p>
             <div class="folder-pick" id="wiz-export-row">
-              <button type="button" class="primary" id="wiz-export-pick">Choose website folder &amp; save files&hellip;</button>
+              <button type="button" class="primary" id="wiz-export-pick">Choose website folder &amp; save file&hellip;</button>
               <input id="wiz-export-folder" type="text" placeholder="Or type/paste your website root folder path" autocomplete="off" spellcheck="false">
-              <button type="button" id="wiz-export-go">Save files</button>
+              <button type="button" id="wiz-export-go">Save file</button>
             </div>
             <div class="result" id="wiz-export-result" aria-live="polite"></div>
           </div>
@@ -358,7 +358,7 @@
               <p class="hint">After the website record is live, request a capture and confirm a matching replay before signing. A fresh match is enough. Readers see a new-key warning until it is 30 days old.</p>
               <button type="button" id="wiz-4-witness">Open key record witnesses</button>
             </div>
-            <p class="hint">This publisher diagnostic checks DNS, your website files, witnesses and domain registration. It never requests a capture.</p>
+            <p class="hint">This publisher diagnostic checks DNS, your website record, witnesses and domain registration. It never requests a capture.</p>
             <label class="check-row"><input type="checkbox" id="wiz-witnesses" checked><span>After three resolvers agree on unsigned DNS, check Internet Archive and Arquivo.pt. They see your address and the key URL.</span></label>
             <div class="actions">
               <button type="button" class="primary" id="wiz-verify-btn">Check my setup live</button>
@@ -370,7 +370,7 @@
             <summary>Save for emergencies: how to revoke this key</summary>
             <p class="hint">Save the original fingerprint: <code id="wiz-rev-ph"></code>. If the key is lost or exposed, replace DNS immediately:</p>
             <pre id="wiz-rev-line"></pre>
-            <p class="hint">Update <code id="wiz-rev-url"></code> with this separate website record and request fresh captures:</p>
+            <p class="hint">Replace <code id="wiz-rev-url"></code> with this JSON record, including one final LF, and request fresh captures. Update or retire any legacy copies too.</p>
             <pre id="wiz-rev-website"></pre>
           </details>
 
@@ -384,7 +384,7 @@
       <div id="keys-check-area" hidden>
         <form class="card" id="check-form" novalidate>
           <h2>Check an existing domain</h2>
-          <p class="hint">This publisher diagnostic contacts DNS, your website and domain registry. Unsigned DNS setup requires three matching DNS answers, the labeled <code>.txt</code> file and a confirmed archive capture. The <code>.pub</code> file is optional.</p>
+          <p class="hint">This publisher diagnostic checks DNS and domain registration. For unsigned DNS, it also checks your website. Setup requires three matching DNS answers, the canonical <code>.json</code> file and a confirmed archive capture.</p>
           <div class="pair">
             <div class="field"><label for="ck-domain">Domain</label><input id="ck-domain" type="text" placeholder="example.org" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
             <div class="field"><label for="ck-selector">Key selector</label><input id="ck-selector" type="text" placeholder="press1" autocomplete="off" autocapitalize="none" spellcheck="false"></div>
@@ -396,7 +396,7 @@
         <form class="card" id="inspect-key-form">
           <h2>Inspect a public file offline</h2>
           <p class="hint">Recover the declared domain, selector and original URL even after renaming. This never contacts the publisher.</p>
-          <label for="inspect-key-file">Public record or public key</label>
+          <label for="inspect-key-file">Public JSON record</label>
           <input id="inspect-key-file" type="file" required>
           <button type="submit">Inspect offline</button>
           <div class="result" id="inspect-key-result" aria-live="polite"></div>
@@ -417,7 +417,7 @@
       <div id="keys-witness-area" hidden>
         <form class="card" id="witness-form" autocomplete="off">
           <h2>Save a key to the public record</h2>
-          <p class="hint">Status compares DNS to dated captures of the hash-named .txt file without visiting your site. Save checks that live file first. Use Save again after retirement, revocation or rotation. Never submit your private key.</p>
+          <p class="hint">Status compares DNS to dated captures of the hash-named .json file without visiting your site. Save checks that live file first. Use Save again after retirement, revocation or rotation. Never submit your private key.</p>
           <fieldset id="witness-fields">
             <legend class="sr">Key and services</legend>
             <div class="pair">

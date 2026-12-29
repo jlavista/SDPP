@@ -74,7 +74,7 @@ function isPublicAddress(address: string): boolean {
 interface HttpsReply { status: number; location?: string; body?: Uint8Array }
 
 /**
- * One GET pinned to a checked address; the body is read only for HTTP 200 (text/plain, identity, ≤ `limit` octets).
+ * One GET pinned to a checked address; the body is read only for HTTP 200 (application/json, identity, ≤ `limit` octets).
  * `timeout` bounds the whole exchange.
  */
 function httpsGet(host: string, address: string, family: number, path: string, timeout: number, limit: number): Promise<HttpsReply> {
@@ -82,7 +82,7 @@ function httpsGet(host: string, address: string, family: number, path: string, t
     const expire = () => req.destroy(Object.assign(new Error('Publisher HTTPS deadline exceeded'), { code: 'ETIMEDOUT' }));
     const req = httpsRequest({
       host, servername: host, path, method: 'GET', agent: false,
-      headers: { Accept: 'text/plain', 'Accept-Encoding': 'identity' },
+      headers: { Accept: 'application/json', 'Accept-Encoding': 'identity' },
       // Pin the connection to the address checked by publicGet; TLS still authenticates the host name.
       lookup: ((_host: string, opts: { all?: boolean }, callback: (...args: unknown[]) => void) => {
         if (opts?.all) callback(null, [{ address, family }]);
@@ -98,9 +98,9 @@ function httpsGet(host: string, address: string, family: number, path: string, t
       }
       const type = (res.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
       const encoding = (res.headers['content-encoding'] ?? 'identity').trim().toLowerCase();
-      if (type !== 'text/plain' || encoding !== 'identity') {
+      if (type !== 'application/json' || encoding !== 'identity') {
         res.destroy();
-        reject(new DiscoveryError(`Publisher HTTPS response is not identity-encoded text/plain (${type || 'no media type'})`));
+        reject(new DiscoveryError(`Publisher HTTPS response is not identity-encoded application/json (${type || 'no media type'})`));
         return;
       }
       const chunks: Buffer[] = [];
@@ -170,7 +170,7 @@ async function publicGet(host: string, path: string, deadline: number, limit: nu
 
 /**
  * GET https://<domain><path> under the publisher HTTPS rules: HTTPS only, no credentials, query or referrer, public
- * destinations only, HTTP 200 and identity `text/plain` of at most `limit` octets, at most one redirect, to the same
+ * destinations only, HTTP 200 and identity `application/json` of at most `limit` octets, at most one redirect, to the same
  * path on the alternate host (`redirectAllowedTo`). Every failure is a DiscoveryError; `what` names the file.
  */
 export async function publisherGet(domain: string, path: string, limit: number, milliseconds: number,

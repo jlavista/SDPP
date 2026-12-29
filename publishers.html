@@ -22,7 +22,7 @@
         <h1>Sign a file with your domain</h1>
         <p class="lede">Send a confidential document to one person or publish a report for everyone. Authorize a public key in DNS, sign with your private key and share the signed copy. The document never has to go online.</p>
         <ul class="cards path-cards" aria-label="Choose a publishing path">
-          <li><a href="./setup.html"><strong>1. Guided setup wizard (easiest)</strong><span>Step-by-step setup in 4 screens: create your key, copy your DNS record, check DNS live, and place your website files.</span></a></li>
+          <li><a href="./setup.html"><strong>1. Guided setup wizard (easiest)</strong><span>Step-by-step setup in 4 screens: create your key, copy your DNS record, check DNS live, and publish your JSON record.</span></a></li>
           <li><a href="./integrations.html"><strong>2. Platform plugins &amp; Cloudflare</strong><span>Plug-and-play packages for WordPress, Cloudflare Workers, Drupal 10/11, and Open Journal Systems (OJS).</span></a></li>
           <li><a href="./sign-file.html"><strong>3. Sign in the browser</strong><span>Your file and private key stay local. Turn off DNSSEC evidence to sign offline.</span></a></li>
           <li><a href="#install"><strong>4. Sign locally with Desktop or CLI</strong><span>Use <em>SDPP Desktop</em> (which also includes the setup wizard) or the <code>sdpp</code> CLI for folders and automatic RFC 3161 timestamps.</span></a></li>
@@ -57,7 +57,7 @@
       <article class="primer-copy" aria-label="Publisher instructions">
         <section>
           <h2 id="install" tabindex="-1">Install the signer</h2>
-          <p>You need permission to edit your domain's DNS. <a href="./basics.html#dnssec-and-dns">Use DNSSEC if you can.</a> If your domain uses unsigned DNS, you also need to serve public files under <code>/.well-known/sdpp/</code> on its website. You do not need a particular registrar or web host.</p>
+          <p>You need permission to edit your domain's DNS. <a href="./basics.html#dnssec-and-dns">Use DNSSEC if you can.</a> If your domain uses unsigned DNS, you also need to serve a public record for each key under <code>/.well-known/sdpp/</code> on its website. You do not need a particular registrar or web host.</p>
           <p><a href="./downloads.html#cli">Download the <code>sdpp</code> program</a> for Windows, macOS or Linux, or <a href="./desktop.html">SDPP Desktop</a>, which includes it. It is a single file with nothing else to install. Check that it runs:</p>
           <pre><code>sdpp help</code></pre>
           <p>Python users can install the reference implementation instead; see the <a href="./cli.html#install">command-line reference</a>, which also describes every command and option.</p>
@@ -67,7 +67,7 @@
           <p>We'll sign the <code>press-release.pdf</code> file from <a href="./basics.html">SDPP Basics</a>. Replace <code>acme.example.org</code> with a domain you control. The <em>selector</em>, <code>press1</code>, names this key so it can sign more than one announcement.</p>
           <p>Change to a private, non-synced directory on your signing device, outside the website and source tree. Run:</p>
           <pre><code>sdpp keygen --domain acme.example.org --selector press1</code></pre>
-          <p>Choose a passphrase when prompted. <strong>Keep <code>press1.pem</code> private.</strong> It is an encrypted signing key; never upload it to your website. Its first two lines name <code>acme.example.org</code> and <code>press1</code>. The command also writes two public files with the same fingerprint-based name: <code>&lt;stem&gt;.txt</code>, the labeled key record, and <code>&lt;stem&gt;.pub</code>, the labeled public key. New keys use ML-DSA-87; add <code>--alg mldsa65</code> for smaller signatures.</p>
+          <p>Choose a passphrase when prompted. <strong>Keep <code>press1.pem</code> private.</strong> It is an encrypted signing key; never upload it to your website. Its first two lines name <code>acme.example.org</code> and <code>press1</code>. The command also writes one public file, <code>&lt;stem&gt;.json</code>, with your domain, selector, public key and its full fingerprint. New keys use ML-DSA-87; add <code>--alg mldsa65</code> for smaller signatures.</p>
         </section>
         <section>
           <h2 id="publish-key" tabindex="-1">Publish the key record</h2>
@@ -77,19 +77,21 @@
           </dl>
           <p>Keep a private list of selectors and changes. Use one key and algorithm per selector. Never reuse a selector, even if you revoked its key or removed its DNS record. See <a href="./rotate.html">rotation, retirement and revocation</a>.</p>
           <p><strong>Always publish the DNS TXT value printed by keygen, not the website file.</strong> For this example the full record name is <code>press1._sdpp.acme.example.org</code>. If your DNS form appends <code>example.org</code>, enter <code>press1._sdpp.acme</code>. The value starts with <code>v=SDPP1; a=mldsa87; ph=</code>, followed by the full SHA-512 fingerprint. Publish one SDPP TXT record for this selector.</p>
-          <p>The optional <code>&lt;stem&gt;.pub</code> file lets tools audit your public key. It cannot authorize signatures or override broken DNSSEC. Once your records are live, test them with <code>sdpp check-domain acme.example.org press1</code> or the <a href="./check-domain.html">Domain Setup Checker</a>.</p>
+          <p>The JSON file lets tools check the full public key against the fingerprint in DNS. It cannot authorize signatures or override broken DNSSEC. Once your records are live, test them with <code>sdpp check-domain acme.example.org press1</code> or the <a href="./check-domain.html">Domain Setup Checker</a>.</p>
         </section>
         <section>
           <h2 id="witnesses" tabindex="-1">Save your key to the public record</h2>
-          <p><strong>Required for unsigned DNS; optional with DNSSEC.</strong> Upload the generated <code>.txt</code> under <code>https://acme.example.org/.well-known/sdpp/</code> without renaming it. Serve it as <code>text/plain</code> with HTTP 200, no redirects and at most one final LF. The file includes the exact identity, for example:</p>
-          <pre><code>v=SDPP1; d=acme.example.org; s=press1; a=mldsa87; ph=&lt;full fingerprint&gt;</code></pre>
+          <p><strong>Required for unsigned DNS; optional with DNSSEC.</strong> Upload the generated <code>.json</code> under <code>https://acme.example.org/.well-known/sdpp/</code> without renaming it. Serve the original bytes as <code>application/json</code> with HTTP 200, no redirects and exactly one final LF. Do not reformat it or sign it yourself. The generated record looks like this (values shortened):</p>
+          <pre><code>{"v":"SDPP1","d":"acme.example.org","s":"press1","a":"mldsa87","p":"...","ph":"..."}</code></pre>
           <p>The stem is the first 20 lowercase Base32 characters of the decoded fingerprint, in five groups of four. Keep the full fingerprint for revocation. A key cannot serve two selectors on one domain at the same path. Never overwrite another key's files. Allow crawlers and never upload a private key.</p>
           <p>To let browser tools check your public file directly, send <code>Access-Control-Allow-Origin: *</code> on that file. Archives do not need this header to save it. For unsigned DNS, this site's browser tools use the SDPP relay to retrieve archived copies even when an archive blocks direct browser reads.</p>
           <p>In Desktop choose <strong>Keys &gt; Key record witnesses</strong>, enter the domain and selector and choose <strong>Save key record</strong>. Or run the <a href="./cli.html#witness">CLI</a>:</p>
           <pre><code>sdpp witness save --domain acme.example.org --selector press1
         sdpp witness status --domain acme.example.org --selector press1</code></pre>
-          <p>Save checks the live line and gives you links. To do it manually, paste the public <code>.txt</code> URL into <a href="https://web.archive.org/save/" rel="noreferrer">Wayback Save Page Now</a>, <a href="https://arquivo.pt/services/archivepagenow?l=en" rel="noreferrer">Arquivo.pt ArchivePageNow</a> or <a href="https://perma.cc/" rel="noreferrer">Perma.cc</a>. Confirm the exact URL, date and contents. For Perma.cc, let the service fetch the URL and make the capture public. The browser counts it only if the relay can retrieve the archived response. User uploads and links alone do not count.</p>
+          <p>Save checks the live record and gives you links. To do it manually, paste the public <code>.json</code> URL into <a href="https://web.archive.org/save/" rel="noreferrer">Wayback Save Page Now</a>, <a href="https://arquivo.pt/services/archivepagenow?l=en" rel="noreferrer">Arquivo.pt ArchivePageNow</a> or <a href="https://perma.cc/" rel="noreferrer">Perma.cc</a>. Confirm the exact URL, date and contents. For Perma.cc, let the service fetch the URL and make the capture public. The browser counts it only if the relay can retrieve the archived response. User uploads and links alone do not count.</p>
           <p><strong>Confirm at least one matching replay</strong> from an independent archive. A fresh match meets the publication requirement immediately. To see <strong>Verified (DNS + public record)</strong>, a reader's verifier must be able to compare the captured bytes. A link, date or submission receipt alone never counts.</p>
+          <p><strong>Moving from Preview 9?</strong> Keep the same DNS record and filename stem. Generate the JSON from the original public key, not just its fingerprint. Confirm a fresh capture of the new URL. If you still serve older files for previous clients, keep their retirement and revocation information in sync.</p>
+          <p>The <a href="https://jlavista.github.io/sdpp-witness/">signed witness pilot</a> can also sign a copy of the same JSON with its own key. Keep your published original unsigned. A valid witness signature does not authorize your key or replace an independent archive capture.</p>
           <div class="table-scroll">
             <table class="lib-table" id="witness-support">
               <caption>Which archive copies can each tool compare?</caption>

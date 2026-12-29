@@ -24,9 +24,9 @@ type fixture struct {
 }
 
 var fixtures = []fixture{
-	{"sdpp-test-vectors-01.json", true, func(*gen) any { return buildTestVectors() }},
+	{"sdpp-test-vectors-02.json", true, func(*gen) any { return buildTestVectors() }},
 	{"sdpp-negative-vectors-00.json", true, buildNegativeVectors},
-	{"sdpp-dns-assurance-cases-01.json", true, func(*gen) any { return buildDNSCases() }},
+	{"sdpp-dns-assurance-cases-02.json", true, func(*gen) any { return buildDNSCases() }},
 	{"sdpp-live-dnssec-00.json", true, func(*gen) any { return liveProofs() }},
 	{"sdpp-embedded-vectors-00.json", true, buildEmbeddedVectors},
 	{"sdpp-timestamp-example-00.json", false, buildTimestampExample},

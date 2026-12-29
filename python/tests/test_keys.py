@@ -146,12 +146,12 @@ def test_publishing_helpers():
     assert sdpp.revocation_txt_record() == "v=SDPP1; a=mldsa87; ph="
     assert sdpp.revocation_txt_record("mldsa65") == "v=SDPP1; a=mldsa65; ph="
     base = "https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3"
-    assert sdpp.https_key_url("example.org", "key1", ph) == base + ".txt"
-    prefix = "v=SDPP1; d=example.org; s=key1; a=mldsa87; "
-    assert sdpp.https_key_file(public, "example.org", "key1") == prefix + f"ph={ph}\n"
-    assert sdpp.https_key_file(public, "example.org", "key1", 1790812800) == prefix + f"ph={ph}; na=1790812800\n"
-    assert sdpp.public_key_url("example.org", "key1", ph) == base + ".pub"
-    assert sdpp.public_key_file(public, "example.org", "key1") == prefix + "p=" + base64.b64encode(public).decode() + "\n"
+    assert sdpp.https_key_url("example.org", "key1", ph) == base + ".json"
+    prefix = '{"v":"SDPP1","d":"example.org","s":"key1","a":"mldsa87",'
+    active = prefix + f'"p":"{base64.b64encode(public).decode()}","ph":"{ph}"'
+    assert sdpp.https_key_file(public, "example.org", "key1") == active + "}\n"
+    assert sdpp.https_key_file(public, "example.org", "key1", 1790812800) == active + ',"na":1790812800}\n'
+    assert sdpp.https_revocation_file("example.org", "key1") == prefix + '"ph":""}\n'
     for domain, selector in [("Example.org", "key1"), ("example", "key1"), ("example.org", "_key"),
                              ("example.123", "key1"), ("xn--a.org", "key1"), ("a" * 64 + ".org", "key1")]:
         with pytest.raises(sdpp.FormatError):

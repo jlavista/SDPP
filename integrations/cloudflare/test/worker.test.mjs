@@ -2,7 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { fingerprint, handleSdppRequest, inspectPublicFile, isValidKeyRecord, isValidSelector, keyFileStem, parseKeysConfig, readRecord } from '../src/worker.js';
 import { buildDnsTxtPayload, defaultScriptName, mergeKeysMap, upsertSdppOnCloudflare } from '../setup-cloudflare.mjs';
-import vectors from '../../../fixtures/sdpp-test-vectors-01.json' with { type: 'json' };
+import vectors from '../../../fixtures/sdpp-test-vectors-02.json' with { type: 'json' };
+import publication from '../../../fixtures/sdpp-cli-publication-01.json' with { type: 'json' };
 
 const [one, two] = vectors.vectors;
 const VALID_TXT = one.dns_txt;
@@ -10,33 +11,34 @@ const REVOKED_TXT = 'v=SDPP1; a=mldsa87; ph=';
 const D = one.domain;
 const S = one.selector;
 const PH = one.key_fingerprint_base64;
-const TXT = one.https_body.trimEnd();
-const PUB = one.pub_body.trimEnd();
-const REVOKED = TXT.replace(PH, '');
-const KEYS = await mergeKeysMap({}, D, S, one.https_body, one.pub_body);
+const BODY = one.https_body;
+const RETIRED = BODY.replace('}', ',"na":100}');
+const REVOKED = publication.inspect.find(c => c.id === 'revocation').body;
+const KEYS = await mergeKeysMap({}, D, S, BODY);
 const ENV = { SDPP_KEYS: JSON.stringify(KEYS) };
 const get = (url, env = ENV, method = 'GET') => handleSdppRequest(new Request(url, { method }), env);
 
 test('retirement preserves a key and cannot be undone or extended', async () => {
-  const retired = await mergeKeysMap(KEYS, D, S, `${TXT}; na=100`);
-  assert.equal(retired[S].pub, PUB);
-  assert.equal(await (await get(one.https_url, { SDPP_KEYS: retired })).text(), `${TXT}; na=100\n`);
-  await assert.rejects(mergeKeysMap(retired, D, S, TXT));
-  await assert.rejects(mergeKeysMap(retired, D, S, `${TXT}; na=200`));
+  const retired = await mergeKeysMap(KEYS, D, S, RETIRED);
+  assert.equal(await (await get(one.https_url, { SDPP_KEYS: retired })).text(), RETIRED);
+  await assert.rejects(mergeKeysMap(retired, D, S, BODY));
+  await assert.rejects(mergeKeysMap(retired, D, S, RETIRED.replace(':100}', ':200}')));
   await assert.rejects(mergeKeysMap(KEYS, D, S, REVOKED.replace('87', '65')));
   const revoked = await mergeKeysMap(retired, D, S, REVOKED);
-  assert.deepEqual(revoked[S], { d: D, s: S, ph: PH, txt: REVOKED, pub: '' });
-  await assert.rejects(mergeKeysMap(revoked, D, S, `${TXT}; na=200`));
+  assert.deepEqual(revoked[S], { d: D, s: S, ph: PH, json: REVOKED.slice(0, -1) });
+  await assert.rejects(mergeKeysMap(revoked, D, S, RETIRED));
   await assert.rejects(mergeKeysMap({}, D, S, REVOKED), /previous/);
-  await assert.rejects(mergeKeysMap(revoked, D, 'new', TXT.replace('s=key1', 's=new')), /Conflicting/);
+  await assert.rejects(mergeKeysMap(revoked, D, 'new', BODY.replace('"key1"', '"new"')), /Conflicting/);
+  await assert.rejects(mergeKeysMap(retired, D, S, REVOKED, 'wrong.json'), /filename mismatch/);
+  await assert.rejects(mergeKeysMap({}, D, S, BODY, 'wrong.json'), /filename mismatch/);
   assert.ok(buildDnsTxtPayload('xn--e1afmkfd.xn--p1ai', 'pq1', VALID_TXT));
   assert.throws(() => buildDnsTxtPayload('xn--ls8h.example', 'pq1', VALID_TXT));
   assert.throws(() => buildDnsTxtPayload('xn--abc.example', 'pq1', VALID_TXT));
   const idn = 'xn--e1afmkfd.xn--p1ai';
-  const planned = await upsertSdppOnCloudflare({ domain: 'пример.рф', selector: S, txt: TXT.replace(D, idn), dryRun: true });
-  assert.equal(planned.httpsTxtUrl, one.https_url.replace(D, idn));
-  assert.equal((await get(planned.httpsTxtUrl, { SDPP_KEYS: planned.keysMap })).status, 200);
-  assert.throws(() => readRecord(TXT.replace(D, 'xn--ls8h.example'), 'xn--ls8h.example', S));
+  const planned = await upsertSdppOnCloudflare({ domain: 'пример.рф', selector: S, json: BODY.replace(D, idn), dryRun: true });
+  assert.equal(planned.httpsUrl, one.https_url.replace(D, idn));
+  assert.equal((await get(planned.httpsUrl, { SDPP_KEYS: planned.keysMap })).status, 200);
+  await assert.rejects(readRecord(BODY.replace(D, 'xn--ls8h.example'), 'xn--ls8h.example', S));
 });
 
 test('selector, key record, and public key validators follow SDPP ABNF', () => {
@@ -77,33 +79,32 @@ test('stem uses just the original first 100 bits but binding checks all 512', as
   changed[12] ^= 8;
   const collision = changed.toString('base64');
   assert.equal(keyFileStem(collision), keyFileStem(PH));
-  await assert.rejects(mergeKeysMap({}, D, S, TXT.replace(PH, collision), PUB), /hash mismatch/i);
-  await assert.rejects(mergeKeysMap(KEYS, D, S, TXT.replace(PH, collision)), /already published/i);
-  await assert.rejects(mergeKeysMap(KEYS, D, 'new', TXT.replace('s=key1', 's=new').replace(PH, collision)), /Conflicting/);
+  await assert.rejects(mergeKeysMap({}, D, S, BODY.replace(PH, collision)), /hash mismatch/i);
+  const reserved = { [S]: { d: D, s: S, ph: collision, json: REVOKED.slice(0, -1) } };
+  await assert.rejects(mergeKeysMap(reserved, D, 'new', BODY.replace('"key1"', '"new"')), /Conflicting/);
   changed[12] ^= 16;
   assert.notEqual(keyFileStem(changed.toString('base64')), keyFileStem(PH));
 });
 
-test('only labeled, unambiguous, algorithm- and identity-bound files are publishable', async () => {
-  for (const text of [VALID_TXT, TXT + '\n\n', TXT + ' ', ' ' + TXT, TXT + '; na=00', TXT.replace('a=mldsa87', 'a=bad'),
-    TXT.replace('s=key1', 's=Bad'), TXT.replace(D, '*.example.org'), TXT.replace(D, 'http://example.org')]) {
+test('only exact, algorithm- and identity-bound JSON files are publishable', async () => {
+  for (const text of [VALID_TXT, BODY + '\n', BODY.trimEnd(), BODY.replace('\n', '\r\n'), ' ' + BODY, '\ufeff' + BODY,
+    BODY.replace('mldsa87', 'other'), BODY.replace('key1', 'Bad'), BODY.replace(D, '*.example.org'),
+    BODY.replace('/', '\\/'), BODY.replace('{', '{"$sdpp":1,'), BODY.replace('}', ',"extra":0}'),
+    BODY.replace('"p":', '"p":"","p":'), BODY.replace(PH, ''), REVOKED.replace('}', ',"na":0}'),
+    ...['00', '-1', '1.1', '1e5', '"1"', '253402300800'].map(n => BODY.replace('}', `,"na":${n}}`))]) {
     await assert.rejects(mergeKeysMap({}, D, S, text));
   }
   for (const [tag, value] of [['d', D], ['s', S]]) {
-    const field = `${tag}=${value}; `;
-    for (const replacement of ['', `${tag}=; `, field.repeat(2)]) {
-      await assert.rejects(mergeKeysMap({}, D, S, TXT.replace(field, replacement)));
-      await assert.rejects(mergeKeysMap({}, D, S, TXT, PUB.replace(field, replacement)));
+    const field = `"${tag}":"${value}",`;
+    for (const replacement of ['', `"${tag}":"",`, field.repeat(2)]) {
+      await assert.rejects(mergeKeysMap({}, D, S, BODY.replace(field, replacement)));
     }
   }
-  await assert.rejects(mergeKeysMap({}, D, S, TXT.replace(D, 'news.example.org')), /Domain mismatch/);
-  await assert.rejects(mergeKeysMap({}, D, S, TXT, PUB.replace('s=key1', 's=key2')), /Selector mismatch/);
-  await assert.rejects(mergeKeysMap({}, D, S, TXT, PUB.replace('mldsa87', 'mldsa65')), /length/);
-  await assert.rejects(mergeKeysMap({}, D, S, TXT, two.pub_body.replace('s=key2', 's=key1')), /algorithm mismatch/);
-  await assert.rejects(mergeKeysMap({}, D, S, TXT, one.public_key_base64));
-  await assert.rejects(mergeKeysMap({}, D, S, TXT, PUB + '\n\n'));
-  await assert.rejects(mergeKeysMap(KEYS, 'news.example.org', S, TXT.replace(D, 'news.example.org')), /Domain mismatch/);
-  const second = await mergeKeysMap({}, 'news.example.org', S, TXT.replace(D, 'news.example.org'), PUB.replace(D, 'news.example.org'));
+  await assert.rejects(mergeKeysMap({}, D, S, BODY.replace(D, 'news.example.org')), /Domain mismatch/);
+  await assert.rejects(mergeKeysMap({}, D, S, BODY.replace('"key1"', '"key2"')), /Selector mismatch/);
+  await assert.rejects(mergeKeysMap({}, D, S, BODY.replace('mldsa87', 'mldsa65')), /length/);
+  await assert.rejects(mergeKeysMap(KEYS, 'news.example.org', S, BODY.replace(D, 'news.example.org')), /Domain mismatch/);
+  const second = await mergeKeysMap({}, 'news.example.org', S, BODY.replace(D, 'news.example.org'));
   const otherUrl = one.https_url.replace(D, 'news.example.org');
   assert.equal((await get(otherUrl)).status, 404);
   assert.equal((await get(otherUrl, { SDPP_KEYS: second })).status, 200);
@@ -111,50 +112,38 @@ test('only labeled, unambiguous, algorithm- and identity-bound files are publish
 });
 
 test('renamed files recover the identity, full digest and URL offline, never authorization', async () => {
-  for (const v of [one, two]) {
-    for (const [body, expected] of [[v.https_body, v.https_url], [v.pub_body, v.pub_url]]) {
-      const downloaded = await inspectPublicFile(body);
-      assert.equal(downloaded.d, v.domain);
-      assert.equal(downloaded.s, v.selector);
-      assert.equal(downloaded.ph, v.key_fingerprint_base64);
-      assert.equal(downloaded.url, expected);
-      assert.equal(downloaded.authorized, false);
-      for (const ending of ['\r\n', '\r', '\n\n']) {
-        await assert.rejects(inspectPublicFile(body.trimEnd() + ending));
-      }
-      for (const tag of ['d', 's']) {
-        assert.equal(body.split(`; ${tag}=`).length, 2);
-        await assert.rejects(inspectPublicFile(body.replace(new RegExp(`; ${tag}=[^;]+`), '')));
-      }
+  for (const { body, exit, json } of publication.inspect) {
+    if (exit !== 0) {
+      await assert.rejects(inspectPublicFile(body));
+      continue;
     }
+    const downloaded = await inspectPublicFile(body);
+    assert.equal(downloaded.d, json.domain);
+    assert.equal(downloaded.s, json.selector);
+    assert.equal(downloaded.ph, json.ph ?? '');
+    assert.equal(downloaded.url, json.url);
+    assert.equal(downloaded.authorized, false);
   }
-  assert.equal((await inspectPublicFile(REVOKED)).url, null);
 });
 
-test('Worker serves .txt and .pub with exact SDPP headers and CORS', async () => {
-  assert.equal(one.https_url, 'https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.txt');
-  const txtRes = await get(one.https_url);
-  assert.equal(txtRes.status, 200);
-  assert.equal(txtRes.headers.get('Content-Type'), 'text/plain; charset=utf-8');
-  assert.equal(txtRes.headers.get('Access-Control-Allow-Origin'), '*');
-  assert.equal(txtRes.headers.get('X-Content-Type-Options'), 'nosniff');
-  const download = await txtRes.text();
-  assert.equal(download, `${TXT}\n`);
-  const { ph, dns } = readRecord(download, D, S);
+test('Worker serves one JSON file with exact SDPP headers and CORS', async () => {
+  assert.equal(one.https_url, 'https://example.org/.well-known/sdpp/gh7q-lenc-mzts-7hep-z4d3.json');
+  const response = await get(one.https_url);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Content-Type'), 'application/json');
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'), '*');
+  assert.equal(response.headers.get('X-Content-Type-Options'), 'nosniff');
+  const download = await response.text();
+  assert.equal(download, BODY);
+  const { ph, dns } = await readRecord(download, D, S);
   assert.equal(dns, one.dns_txt);
-  assert.equal(`https://${D}/.well-known/sdpp/${keyFileStem(ph)}.txt`, one.https_url);
-
-  const pubRes = await get(one.pub_url);
-  assert.equal(pubRes.status, 200);
-  assert.equal(pubRes.headers.get('Content-Type'), 'text/plain; charset=utf-8');
-  assert.equal(pubRes.headers.get('Access-Control-Allow-Origin'), '*');
-  assert.equal(await pubRes.text(), `${PUB}\n`);
-  const both = { SDPP_KEYS: await mergeKeysMap(KEYS, D, two.selector, two.https_body, two.pub_body) };
-  assert.equal(await (await get(two.pub_url, both)).text(), two.pub_body);
+  assert.equal(`https://${D}/.well-known/sdpp/${keyFileStem(ph)}.json`, one.https_url);
+  const both = { SDPP_KEYS: await mergeKeysMap(KEYS, D, two.selector, two.https_body) };
+  assert.equal(await (await get(two.https_url, both)).text(), two.https_body);
   assert.equal(await (await get(one.https_url, both)).text(), one.https_body);
   assert.equal((await get(two.https_url)).status, 404);
-  assert.equal((await get('https://example.org/.well-known/sdpp/key1.txt')).status, 404);
-  assert.equal((await get('https://example.org/.well-known/sdpp/key1.pub')).status, 404);
+  assert.equal((await get('https://example.org/.well-known/sdpp/key1.json')).status, 404);
+  for (const ext of ['.txt', '.pub']) assert.equal((await get(one.https_url.replace('.json', ext))).status, 404);
 });
 
 test('Worker supports HEAD, OPTIONS, and revocation records', async () => {
@@ -169,10 +158,26 @@ test('Worker supports HEAD, OPTIONS, and revocation records', async () => {
   const revoked = { SDPP_KEYS: await mergeKeysMap(KEYS, D, S, REVOKED) };
   const revTxt = await get(one.https_url, revoked);
   assert.equal(revTxt.status, 200);
-  assert.equal(await revTxt.text(), `${REVOKED}\n`);
+  assert.equal(await revTxt.text(), REVOKED);
+});
 
-  const revPub = await get(one.pub_url, revoked);
-  assert.equal(revPub.status, 404);
+test('legacy bindings upgrade only with verified key bytes or an original tombstone', async () => {
+  const prefix = `v=SDPP1; d=${D}; s=${S}; a=mldsa87; `;
+  const old = { d: D, s: S, ph: PH, txt: `${prefix}ph=${PH}`, pub: '' };
+  const legacy = { [S]: old };
+  assert.equal((await get(one.https_url, { SDPP_KEYS: legacy })).status, 404);
+  await assert.rejects(mergeKeysMap(legacy, D, 'new', BODY.replace('"key1"', '"new"')), /Conflicting/);
+  await assert.rejects(mergeKeysMap(legacy, D, S, two.https_body.replace('"key2"', '"key1"')), /already published/);
+  assert.deepEqual(await mergeKeysMap(legacy, D, S, BODY), KEYS);
+  const tombstone = await mergeKeysMap(legacy, D, S, REVOKED);
+  old.txt = `${prefix}ph=`;
+  assert.deepEqual(await parseKeysConfig({ SDPP_KEYS: legacy }, D), tombstone);
+  old.txt = `${prefix}ph=${PH}; na=100`;
+  old.pub = `${prefix}p=${one.public_key_base64}`;
+  assert.equal(await (await get(one.https_url, { SDPP_KEYS: legacy })).text(), RETIRED);
+  await assert.rejects(mergeKeysMap(legacy, D, S, BODY), /already published/);
+  old.pub = `${prefix}p=${two.public_key_base64}`;
+  await assert.rejects(parseKeysConfig({ SDPP_KEYS: legacy }, D));
 });
 
 test('Worker rejects malformed paths, unknown selectors, and non-GET methods', async () => {
@@ -220,9 +225,9 @@ test('unknown selector subpaths never contact the origin', async () => {
 
 test('reject ambiguous or malformed maps rather than dropping unrecognized records', async () => {
   for (const SDPP_KEYS of ['{broken', `{"key1":{},${ENV.SDPP_KEYS.slice(1)}`, ENV.SDPP_KEYS.replace('"ph":', '"ph":"broken","ph":'),
-    { [S]: { txt: TXT, pub: PUB } }, { [S]: { ...KEYS[S], pub: 'short' } },
+    { [S]: { json: BODY } }, { [S]: { ...KEYS[S], pub: 'short' } },
     { [S]: { ...KEYS[S], ph: two.key_fingerprint_base64 } },
-    { ...KEYS, new: { ...KEYS[S], s: 'new', txt: TXT.replace('s=key1', 's=new'), pub: '' } }]) {
+    { ...KEYS, new: { ...KEYS[S], s: 'new', json: KEYS[S].json.replace('"key1"', '"new"') } }]) {
     await assert.rejects(parseKeysConfig({ SDPP_KEYS }, D));
     assert.equal((await get(one.https_url, { SDPP_KEYS })).status, 404);
   }
@@ -235,11 +240,9 @@ test('setup-cloudflare scopes Workers per domain, merges selectors on rotation, 
   assert.equal(defaultScriptName('news.example.org'), 'sdpp-news-example-org');
   assert.notEqual(defaultScriptName('site-a.example.org'), defaultScriptName('site-b.example.org'));
 
-  const label = (body, selector) => body.trimEnd().replace('d=example.org', 'd=news.example.org').replace(/s=key\d/, `s=${selector}`);
+  const label = (body, selector) => body.replace(D, 'news.example.org').replace(/"key\d"/, `"${selector}"`);
   const press1 = label(one.https_body, 'press1');
-  const pub1 = label(one.pub_body, 'press1');
   const press2 = label(two.https_body, 'press2');
-  const pub2 = label(two.pub_body, 'press2');
   const storedWorkers = new Map();
   const routes = [];
 
@@ -301,7 +304,7 @@ test('setup-cloudflare scopes Workers per domain, merges selectors on rotation, 
   for (const failure of ['upload', 'route']) {
     const writes = [];
     await assert.rejects(upsertSdppOnCloudflare({
-      token: 'test-token', domain: 'news.example.org', selector: 'press1', txt: press1, pub: pub1,
+      token: 'test-token', domain: 'news.example.org', selector: 'press1', json: press1,
       workerSource: 'export default {}',
       fetchImpl: async (url, init = {}) => {
         if (init.method === 'POST' || init.method === 'PUT') {
@@ -319,7 +322,7 @@ test('setup-cloudflare scopes Workers per domain, merges selectors on rotation, 
   // A pre-existing DNS binding also protects a selector not yet in the Worker.
   for (const content of [`"${REVOKED_TXT}"`, two.dns_txt, `"${VALID_TXT}; na=100"`]) {
     await assert.rejects(upsertSdppOnCloudflare({
-      token: 'test', domain: 'news.example.org', selector: 'press1', txt: press1,
+      token: 'test', domain: 'news.example.org', selector: 'press1', json: press1,
       fetchImpl: (url, init) => String(url).includes('/dns_records?type=TXT')
         ? Response.json({ success: true, result: [{ id: 'old', content }] }) : mockFetch(url, init),
     }), /already published/);
@@ -332,14 +335,12 @@ test('setup-cloudflare scopes Workers per domain, merges selectors on rotation, 
     token: 'test-token',
     domain: 'news.example.org',
     selector: 'press1',
-    txt: press1,
-    pub: pub1,
+    json: press1,
     workerSource: 'export default { fetch() { return new Response("ok"); } };',
     fetchImpl: mockFetch,
   });
   assert.equal(r1.scriptName, 'sdpp-news-example-org');
-  assert.equal(r1.httpsTxtUrl, one.https_url.replace(D, 'news.example.org'));
-  assert.equal(r1.httpsPubUrl, one.pub_url.replace(D, 'news.example.org'));
+  assert.equal(r1.httpsUrl, one.https_url.replace(D, 'news.example.org'));
   assert.deepEqual(r1.selectors, ['press1']);
   assert.equal(r1.warnings.length, 1);
   assert.match(r1.warnings[0], /grey cloud|DNS-only/i);
@@ -349,15 +350,14 @@ test('setup-cloudflare scopes Workers per domain, merges selectors on rotation, 
     token: 'test-token',
     domain: 'news.example.org',
     selector: 'press2',
-    txt: press2,
-    pub: pub2,
+    json: press2,
     workerSource: 'export default { fetch() { return new Response("ok"); } };',
     fetchImpl: mockFetch,
   });
   assert.deepEqual(r2.selectors.sort(), ['press1', 'press2']);
   const workerEnv = { SDPP_KEYS: storedWorkers.get('sdpp-news-example-org') };
-  assert.equal(await (await get(r1.httpsTxtUrl, workerEnv)).text(), press1 + '\n');
-  assert.equal(await (await get(r2.httpsTxtUrl, workerEnv)).text(), press2 + '\n');
+  assert.equal(await (await get(r1.httpsUrl, workerEnv)).text(), press1);
+  assert.equal(await (await get(r2.httpsUrl, workerEnv)).text(), press2);
 
   // Attempting to overwrite active press1 with different key material MUST fail.
   await assert.rejects(
@@ -365,29 +365,28 @@ test('setup-cloudflare scopes Workers per domain, merges selectors on rotation, 
       token: 'test-token',
       domain: 'news.example.org',
       selector: 'press1',
-      txt: label(two.https_body, 'press1'),
+      json: label(two.https_body, 'press1'),
       workerSource: 'export default { fetch() { return new Response("ok"); } };',
       fetchImpl: mockFetch,
     }),
     /already published with a different key/i,
   );
 
-  // Revoking press1 succeeds and clears its .pub entry while keeping press2 intact.
+  // Revoking press1 keeps press2 intact.
   const failingFetch = (url, init) => String(url).endsWith('/settings')
     ? new Response('{}', { status: 503 }) : mockFetch(url, init);
   const before = [...storedWorkers];
   await assert.rejects(upsertSdppOnCloudflare({
-    token: 'test', domain: 'news.example.org', selector: 'press3', txt: label(one.https_body, 'press3'), fetchImpl: failingFetch,
+    token: 'test', domain: 'news.example.org', selector: 'press3', json: label(one.https_body, 'press3'), fetchImpl: failingFetch,
   }), /Cannot read existing Worker settings/);
   assert.deepEqual([...storedWorkers], before);
 
   const revoked = await upsertSdppOnCloudflare({
-    token: 'test', domain: 'news.example.org', selector: 'press1', txt: press1.replace(PH, ''), fetchImpl: mockFetch,
+    token: 'test', domain: 'news.example.org', selector: 'press1', json: label(REVOKED, 'press1'), fetchImpl: mockFetch,
   });
-  assert.equal(revoked.httpsTxtUrl, r1.httpsTxtUrl);
-  assert.equal(revoked.httpsPubUrl, null);
+  assert.equal(revoked.httpsUrl, r1.httpsUrl);
   const rev = JSON.parse(storedWorkers.get('sdpp-news-example-org'));
-  assert.equal(rev.press1.txt, press1.replace(PH, ''));
-  assert.equal(rev.press1.pub, '');
-  assert.equal(rev.press2.txt, press2);
+  assert.equal(rev.press1.json + '\n', label(REVOKED, 'press1'));
+  assert.equal(rev.press1.ph, PH);
+  assert.equal(rev.press2.json + '\n', press2);
 });

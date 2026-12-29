@@ -225,12 +225,25 @@ func TestInteropKeys(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
+		active, err := HTTPSKeyFile(key.PublicKey(), v.Domain, v.Selector)
+		if err != nil {
+			t.Fatal(err)
+		}
 		res := pyBatch(t, []map[string]any{
 			{"op": "load_key", "file": locked, "passphrase": "correct horse"},
 			{"op": "load_key", "file": plain},
 			{"op": "export_key", "seed": v.SeedHex, "algorithm": v.Algorithm, "domain": v.Domain, "selector": v.Selector, "passphrase": "pw"},
 			{"op": "export_key", "seed": v.SeedHex, "algorithm": v.Algorithm, "domain": v.Domain, "selector": v.Selector},
+			{"op": "publication", "body": active, "cutoff": v.Time},
 		})
+		var publisher struct{ URL, Active, Retired, Revoked string }
+		pyDecode(t, res[4], &publisher)
+		retired, _ := HTTPSKeyFile(key.PublicKey(), v.Domain, v.Selector, v.Time)
+		revoke, _ := RevocationTXTRecord(v.Algorithm)
+		revoked, _ := HTTPSRecordFile(v.Domain, v.Selector, v.KeyFingerprintBase64, revoke)
+		if publisher.URL != v.HTTPSURL || publisher.Active != active || publisher.Retired != retired || publisher.Revoked != revoked {
+			t.Fatalf("%s: Go and Python publisher URLs or exact JSON file bytes differ", v.ID)
+		}
 		for _, raw := range res[:2] {
 			var loaded struct {
 				Domain    string `json:"domain"`
